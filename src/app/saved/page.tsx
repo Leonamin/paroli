@@ -3,12 +3,12 @@
 /**
  * 저장한 표현 `/saved` — 항목·구간·표현을 모아 보여 주고 원문 구간으로 돌려보낸다.
  * 해제는 같은 행에서 하고, 원문 링크와는 별개의 조작으로 둔다(버튼 안 버튼 금지).
+ * 해제는 저장이 끝난 뒤에만 성공 상태를 알리고, 처리 중에는 같은 버튼을 잠근다.
  */
 
-import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 
-import { AppHeader, Alert, LinkButton, Timecode } from '@/components/ui';
+import { Alert, AppHeader, LinkButton, NavLink, Timecode } from '@/components/ui';
 import { listItems, toggleSaved, type LibraryItem, type SavedExpression } from '@/lib/library';
 
 interface SavedRow {
@@ -16,9 +16,15 @@ interface SavedRow {
   expression: SavedExpression;
 }
 
+function rowKey(row: SavedRow): string {
+  return `${row.item.id}:${row.expression.segmentId}:${row.expression.key}`;
+}
+
 export default function SavedPage() {
   const [rows, setRows] = useState<SavedRow[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -44,11 +50,23 @@ export default function SavedPage() {
   }, [load]);
 
   async function unsave(row: SavedRow) {
+    const key = rowKey(row);
+    if (pendingKey) return;
+
+    setPendingKey(key);
+    setMessage(null);
+
     try {
       await toggleSaved(row.item.id, row.expression.segmentId, row.expression.expression);
       await load();
+      setMessage({ text: '저장을 해제했습니다.', tone: 'info' });
     } catch {
-      setStatus('error');
+      setMessage({
+        text: '저장을 해제하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+        tone: 'error',
+      });
+    } finally {
+      setPendingKey(null);
     }
   }
 
@@ -61,6 +79,12 @@ export default function SavedPage() {
 
         {status === 'error' ? (
           <Alert>저장한 표현을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.</Alert>
+        ) : null}
+
+        {message ? (
+          <Alert tone={message.tone} testId="saved-status">
+            {message.text}
+          </Alert>
         ) : null}
 
         {status === 'loading' ? <p className="muted">불러오는 중…</p> : null}
@@ -81,14 +105,16 @@ export default function SavedPage() {
         {rows.length > 0 ? (
           <ul className="saved-list" data-testid="saved-list">
             {rows.map((row) => {
+              const key = rowKey(row);
+              const pending = pendingKey === key;
               const segment = row.item.segments.find(
                 (candidate) => candidate.id === row.expression.segmentId,
               );
 
               return (
-                <li key={`${row.item.id}-${row.expression.segmentId}-${row.expression.key}`}>
+                <li key={key}>
                   <div className="saved-row">
-                    <Link
+                    <NavLink
                       className="saved-expression"
                       data-testid="saved-expression"
                       href={`/watch/${row.item.id}?segment=${encodeURIComponent(
@@ -105,15 +131,16 @@ export default function SavedPage() {
                           </>
                         ) : null}
                       </span>
-                    </Link>
+                    </NavLink>
 
                     <button
                       type="button"
                       className="button button-ghost"
                       data-testid="unsave-expression"
                       onClick={() => unsave(row)}
+                      disabled={pending}
                     >
-                      ‘{row.expression.expression}’ 저장 해제
+                      {pending ? '해제 중…' : `‘${row.expression.expression}’ 저장 해제`}
                     </button>
                   </div>
                 </li>

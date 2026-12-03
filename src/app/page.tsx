@@ -5,11 +5,10 @@
  * 빈 화면은 '샘플로 시작'과 '영상 추가'를 제공하고, 저장한 표현은 별도 `/saved` 로 안내한다.
  */
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 
-import { AppHeader, Alert, Button, LinkButton, Timecode } from '@/components/ui';
+import { AppHeader, Alert, Button, LinkButton, NavLink, Timecode } from '@/components/ui';
 import { deleteItem, listItems, type LibraryItem } from '@/lib/library';
 import { ensureSampleItem } from '@/lib/sample';
 
@@ -101,7 +100,7 @@ export default function LibraryPage() {
         {continueItem ? (
           <section className="continue" aria-label="이어보기">
             <h2 className="section-title">이어보기</h2>
-            <Link className="continue-link" href={`/watch/${continueItem.id}`}>
+            <NavLink className="continue-link" href={`/watch/${continueItem.id}`}>
               <span className="continue-title">{continueItem.title}</span>
               <span className="continue-meta">
                 {continueItem.progressMs > 0 ? (
@@ -112,7 +111,7 @@ export default function LibraryPage() {
                   '아직 재생하지 않았어요'
                 )}
               </span>
-            </Link>
+            </NavLink>
           </section>
         ) : null}
 
@@ -122,7 +121,7 @@ export default function LibraryPage() {
             <ul className="library-list">
               {items.map((item) => (
                 <li key={item.id} className="library-row">
-                  <Link
+                  <NavLink
                     className="library-item"
                     data-testid="library-item"
                     href={`/watch/${item.id}`}
@@ -138,7 +137,7 @@ export default function LibraryPage() {
                         </>
                       ) : null}
                     </span>
-                  </Link>
+                  </NavLink>
 
                   {pendingDeleteId === item.id ? (
                     <span className="library-delete-confirm">

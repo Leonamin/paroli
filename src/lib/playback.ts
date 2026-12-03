@@ -6,7 +6,8 @@
  *   IFrame 과 <video> 의 시계를 밀리초 하나로 맞춘다.
  * - activeSegment(segments, timeMs, offsetMs) 는 [start+offset, end+offset) 로 판정하고,
  *   겹치면 시작이 가장 늦은 구간(동률은 파일 순)을 고른다. 공백에서는 null.
- * - 보정은 ±10초, 100ms 단위. 이동 위치는 영상 유효 범위로 제한.
+ * - 보정은 ±10초, 100ms 단위. `timeMs + offsetMs` 가 구간에 드는지로 판정하므로
+ *   양수 보정은 자막을 앞당긴다. 이동 위치는 영상 유효 범위로 제한.
  * - 반복은 선택 구간을 잠그고 종료 지점에서 시작으로 한 번만 이동한다.
  *   앱에서 구간을 바꾸거나, 사용자가 반복 범위를 벗어나 탐색하거나, 닫으면 해제한다.
  * - 진행 중에는 실제 시계를 최대 100ms 간격으로 읽고, 탐색 완료 전 중복 탐색을 막는다.
@@ -117,12 +118,17 @@ export function clampOffset(offsetMs: number): number {
   return Math.round(bounded / OFFSET_STEP_MS) * OFFSET_STEP_MS;
 }
 
-/** 이동 위치를 영상의 유효 범위로 제한한다. */
+/**
+ * 이동 위치를 영상의 유효 범위로 제한한다.
+ * 길이를 아직 모르면(0) 요청한 위치를 그대로 두고, 로드된 뒤 다시 제한한다.
+ */
 export function clampSeek(timeMs: number, durationMs: number): number {
   if (!Number.isFinite(timeMs)) return 0;
 
-  const max = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
-  return Math.max(0, Math.min(timeMs, max));
+  const start = Math.max(0, timeMs);
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return start;
+
+  return Math.min(start, durationMs);
 }
 
 /** 지원 목록에 있는 배속만 돌려준다. 없으면 null(변경하지 않음). */

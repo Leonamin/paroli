@@ -162,6 +162,8 @@ interface YouTubePlayer {
   getPlaybackRate(): number;
   setPlaybackRate(rate: number): void;
   getAvailablePlaybackRates?(): number[];
+  /** 재생을 시작하지 않고 영상과 시작 지점만 준비한다. */
+  cueVideoById(options: { videoId: string; startSeconds?: number }): void;
   destroy(): void;
 }
 
@@ -255,6 +257,7 @@ function youtubeStatus(state: number): PlayerStatus {
 
 function createYouTubeAdapter(
   player: YouTubePlayer,
+  videoId: string,
   registerStateListener: (listener: () => void) => () => void,
 ): PlayerAdapter {
   const listeners = new Set<(snapshot: PlayerSnapshot) => void>();
@@ -294,8 +297,17 @@ function createYouTubeAdapter(
           return;
         }
 
-        const target = clampSeek(ms, player.getDuration() * 1000);
-        player.seekTo(target / 1000, true);
+        const durationMs = player.getDuration() * 1000;
+        const target = durationMs > 0 ? clampSeek(ms, durationMs) : Math.max(0, ms);
+        const state = player.getPlayerState();
+
+        // 재생 중이거나 일시정지 상태면 재생 상태를 유지하며 이동한다.
+        // 아직 시작하지 않았거나 종료된 상태에서는 cue 로만 준비해 자동 재생을 만들지 않는다.
+        if (state === 1 || state === 2 || state === 3) {
+          player.seekTo(target / 1000, true);
+        } else {
+          player.cueVideoById({ videoId, startSeconds: target / 1000 });
+        }
 
         // IFrame 에는 seeked 이벤트가 없어 실제 시계가 목표 근처에 오는지 확인한다.
         const deadline = Date.now() + 2000;
@@ -430,11 +442,13 @@ export function MediaPlayer({
           events: {
             onReady: () => {
               if (cancelled || !player) return;
-              if (startAtRef.current > 0) player.seekTo(startAtRef.current / 1000, true);
-              player.pauseVideo();
+              // 이어보기는 재생을 시작하지 않는 cue 로 준비한다.
+              if (startAtRef.current > 0) {
+                player.cueVideoById({ videoId, startSeconds: startAtRef.current / 1000 });
+              }
 
               const readyPlayer = player;
-              adapter = createYouTubeAdapter(readyPlayer, (listener) => {
+              adapter = createYouTubeAdapter(readyPlayer, videoId, (listener) => {
                 stateListeners.add(listener);
                 return () => {
                   stateListeners.delete(listener);
@@ -477,6 +491,7 @@ export function MediaPlayer({
           className="paroli-video"
           playsInline
           preload="metadata"
+          controls
           aria-label="학습 중인 영상"
         />
       </div>

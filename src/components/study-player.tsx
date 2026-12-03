@@ -5,7 +5,7 @@
  *
  * - 자막 행을 고르면 그 구간으로 이동하고 자동 따라가기를 잠시 멈춘다('현재 문장으로' 제공).
  * - 현재 문장의 단어를 누르거나 원문 일부를 선택하면 설명 시트가 열리고 영상은 멈춘다.
- * - 번역 표시와 자막 보정·속도는 반복 제어 옆의 인라인 확장에 둔다.
+ * - 번역·설명은 사용자가 확인 버튼을 누른 뒤에만 AI 로 보낸다. 저장해 둔 결과는 바로 보여 준다.
  * - 재생 중 2초 간격, 명시적 일시정지 시 위치를 저장하고 복원 뒤에는 자동 재생하지 않는다.
  */
 
@@ -14,7 +14,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MediaPlayer } from '@/components/media-player';
 import { Alert, Button, Timecode, formatTimecode } from '@/components/ui';
 import type { Segment } from '@/lib/captions';
-import { getItem, matchesFileIdentity, setOffset, setProgress, toggleSaved, type LibraryItem } from '@/lib/library';
+import {
+  getItem,
+  matchesFileIdentity,
+  setMeaning as saveMeaning,
+  setOffset,
+  setProgress,
+  setTranslation as saveTranslation,
+  toggleSaved,
+  type LibraryItem,
+  type SegmentNotes,
+} from '@/lib/library';
 import {
   activeSegment,
   createPlaybackEngine,
@@ -41,8 +51,52 @@ export function recallLocalFile(itemId: string): File | null {
 
 const PROGRESS_INTERVAL_MS = 2000;
 
+type SaveState = 'idle' | 'saving' | 'saved' | 'removed' | 'error';
+
 function normalizeExpression(expression: string): string {
   return expression.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function ConsentPrompt({
+  scope,
+  description,
+  onConfirm,
+  onCancel,
+}: {
+  scope: 'translation' | 'meaning';
+  description: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      className="alert alert-info"
+      data-testid={`${scope}-consent`}
+      role="group"
+      aria-label="AI 전송 확인"
+    >
+      <p>
+        {description} 현재 문장과 고른 표현만 AI 로 보냅니다. 영상 주소·전체 자막은 보내지
+        않습니다.
+      </p>
+      <div className="button-row">
+        <Button
+          data-testid={`${scope}-consent-confirm`}
+          variant="primary"
+          onClick={onConfirm}
+        >
+          AI로 보내기
+        </Button>
+        <Button
+          data-testid={`${scope}-consent-cancel`}
+          variant="ghost"
+          onClick={onCancel}
+        >
+          취소
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export interface StudyPlayerProps {
@@ -57,15 +111,22 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const [playback, setPlayback] = useState<PlaybackState | null>(null);
   const [follow, setFollow] = useState(true);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
+  const [segmentNotes, setSegmentNotes] = useState<Record<string, SegmentNotes>>(
+    item.segmentNotes ?? {},
+  );
   const [translationVisible, setTranslationVisible] = useState(false);
   const [translation, setTranslation] = useState<string | null>(null);
+  const [translationConfirm, setTranslationConfirm] = useState(false);
+  const [translationLoading, setTranslationLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [sheetExpression, setSheetExpression] = useState<string | null>(null);
   const [sheetMeaning, setSheetMeaning] = useState<string | null>(null);
+  const [sheetConfirm, setSheetConfirm] = useState(false);
   const [sheetLoading, setSheetLoading] = useState(false);
   const [savedExpressions, setSavedExpressions] = useState(item.savedExpressions);
+  const [saveState, setSaveState] = useState<SaveState>('idle');
 
   const offsetRef = useRef(item.offsetMs);
   const sheetRef = useRef<HTMLElement | null>(null);
@@ -74,6 +135,10 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const lastSaveAtRef = useRef(0);
   const wasPlayingRef = useRef(false);
   const initialSegmentAppliedRef = useRef(false);
+  const displayedIdRef = useRef<string | null>(null);
+  const sheetExpressionRef = useRef<string | null>(null);
+  const translationRequestRef = useRef(0);
+  const sheetRequestRef = useRef(0);
 
   /* 샘플은 정적 자산을 읽어 재생하고, 로컬 항목은 방금 고른 파일을 재사용한다. */
   useEffect(() => {
@@ -161,6 +226,9 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
 
   /* 시트가 열리면 초점을 옮기고, 닫히면 원래 버튼으로 돌려준다. */
   useEffect(() => {
+    sheetExpressionRef.current = sheetExpression;
+    if (!sheetExpression) sheetRequestRef.current += 1;
+
     if (!sheetExpression) return;
 
     const saveButton = sheetRef.current?.querySelector<HTMLElement>(
@@ -190,6 +258,18 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const displayedIndex = displayed
     ? item.segments.findIndex((segment) => segment.id === displayed.id)
     : -1;
+  const displayedId = displayed?.id ?? null;
+
+  displayedIdRef.current = displayedId;
+
+  /* 문장이 바뀌면 이전 문장의 번역·요청은 화면에서 내린다. 늦게 온 응답도 버린다. */
+  useEffect(() => {
+    translationRequestRef.current += 1;
+    setTranslationVisible(false);
+    setTranslation(null);
+    setTranslationConfirm(false);
+    setTranslationLoading(false);
+  }, [displayedId]);
 
   const repeatId = playback?.repeatSegmentId ?? null;
   const isRepeating = repeatId !== null && repeatId === displayed?.id;
@@ -224,8 +304,6 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   function selectSegment(segment: Segment) {
     setSelectedSegmentId(segment.id);
     setFollow(false);
-    setTranslationVisible(false);
-    setTranslation(null);
     void engine?.seekToSegment(segment);
   }
 
@@ -303,31 +381,50 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     }
   }
 
+  function applyNotes(nextNotes: Record<string, SegmentNotes>) {
+    setSegmentNotes(nextNotes);
+  }
+
   function openSheet(expression: string, opener: HTMLElement | null) {
     if (!displayed) return;
 
+    const segmentId = displayed.id;
+    const stored = segmentNotes[segmentId]?.meanings?.[normalizeExpression(expression)] ?? null;
+
     openerRef.current = opener;
+    sheetExpressionRef.current = expression;
     setSheetExpression(expression);
-    setSheetMeaning(null);
+    setSheetMeaning(stored);
+    setSheetConfirm(false);
+    setSheetLoading(false);
     setAiError(null);
+    setSaveState('idle');
     engine?.pause();
+
+    if (stored) return;
 
     if (item.captionSource.kind === 'sample') {
       setSheetMeaning(sampleExpression(expression));
       return;
     }
 
-    void fetchMeaning(expression, displayed.text);
+    setSheetConfirm(true);
   }
 
   function closeSheet() {
+    sheetRequestRef.current += 1;
+    sheetExpressionRef.current = null;
     setSheetExpression(null);
     setSheetMeaning(null);
+    setSheetConfirm(false);
     setSheetLoading(false);
+    setSaveState('idle');
   }
 
-  async function fetchMeaning(expression: string, text: string) {
+  async function requestMeaning(expression: string, text: string, segmentId: string) {
+    const requestId = ++sheetRequestRef.current;
     setSheetLoading(true);
+
     try {
       const response = await fetch('/api/explain', {
         method: 'POST',
@@ -335,28 +432,49 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
         body: JSON.stringify({ kind: 'context', text, expression }),
       });
 
+      const stillCurrent =
+        sheetRequestRef.current === requestId &&
+        sheetExpressionRef.current === expression &&
+        displayedIdRef.current === segmentId;
+
       if (!response.ok) {
+        if (!stillCurrent) return;
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-        setAiError(payload?.error ?? '표현 설명을 받지 못했습니다. AI 기능이 설정되어 있지 않습니다.');
+        setSheetLoading(false);
+        setAiError(
+          payload?.error ?? '표현 설명을 받지 못했습니다. AI 기능이 설정되어 있지 않습니다.',
+        );
         return;
       }
 
       const payload = (await response.json()) as { meaningKo?: string };
       if (!payload.meaningKo) {
+        if (!stillCurrent) return;
+        setSheetLoading(false);
         setAiError('표현 설명을 받지 못했습니다.');
         return;
       }
 
+      // 응답은 요청했던 구간·표현에 저장한다. 화면이 바뀌었으면 표시만 하지 않는다.
+      const updated = await saveMeaning(item.id, segmentId, expression, payload.meaningKo);
+      applyNotes(updated.segmentNotes ?? {});
+
+      if (!stillCurrent) return;
+
       setSheetMeaning(payload.meaningKo);
+      setSheetLoading(false);
       setAiError(null);
     } catch {
-      setAiError('표현 설명을 받지 못했습니다. 네트워크를 확인해 주세요.');
-    } finally {
+      if (sheetRequestRef.current !== requestId) return;
       setSheetLoading(false);
+      setAiError('표현 설명을 받지 못했습니다. 네트워크를 확인해 주세요.');
     }
   }
 
-  async function fetchTranslation(text: string) {
+  async function requestTranslation(text: string, segmentId: string) {
+    const requestId = ++translationRequestRef.current;
+    setTranslationLoading(true);
+
     try {
       const response = await fetch('/api/explain', {
         method: 'POST',
@@ -364,39 +482,58 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
         body: JSON.stringify({ kind: 'translation', text }),
       });
 
+      const stillCurrent =
+        translationRequestRef.current === requestId && displayedIdRef.current === segmentId;
+
       if (!response.ok) {
+        if (!stillCurrent) return;
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-        setTranslation(null);
-        setTranslationVisible(false);
+        setTranslationLoading(false);
         setAiError(payload?.error ?? '번역을 받지 못했습니다. AI 기능이 설정되어 있지 않습니다.');
         return;
       }
 
       const payload = (await response.json()) as { textKo?: string };
       if (!payload.textKo) {
-        setTranslation(null);
-        setTranslationVisible(false);
+        if (!stillCurrent) return;
+        setTranslationLoading(false);
         setAiError('번역을 받지 못했습니다.');
         return;
       }
 
+      // 응답은 요청했던 구간에 저장한다. 화면이 바뀌었으면 표시만 하지 않는다.
+      const updated = await saveTranslation(item.id, segmentId, payload.textKo);
+      applyNotes(updated.segmentNotes ?? {});
+
+      if (!stillCurrent) return;
+
       setTranslation(payload.textKo);
+      setTranslationVisible(true);
+      setTranslationLoading(false);
       setAiError(null);
     } catch {
-      setTranslation(null);
-      setTranslationVisible(false);
+      if (translationRequestRef.current !== requestId) return;
+      setTranslationLoading(false);
       setAiError('번역을 받지 못했습니다. 네트워크를 확인해 주세요.');
     }
   }
 
   function toggleTranslation() {
+    if (!displayed) return;
+    setAiError(null);
+
     if (translationVisible) {
       setTranslationVisible(false);
       return;
     }
 
-    if (!displayed) return;
-    setAiError(null);
+    const stored = segmentNotes[displayed.id]?.textKo;
+    if (stored) {
+      setTranslation(stored);
+      setTranslationVisible(true);
+      setTranslationConfirm(false);
+      return;
+    }
 
     if (item.captionSource.kind === 'sample') {
       const text = sampleTranslation(displayedIndex);
@@ -409,8 +546,21 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
       return;
     }
 
-    setTranslationVisible(true);
-    void fetchTranslation(displayed.text);
+    setTranslationConfirm(true);
+  }
+
+  function confirmTranslation() {
+    if (!displayed) return;
+
+    setTranslationConfirm(false);
+    void requestTranslation(displayed.text, displayed.id);
+  }
+
+  function confirmMeaning() {
+    if (!displayed || !sheetExpression) return;
+
+    setSheetConfirm(false);
+    void requestMeaning(sheetExpression, displayed.text, displayed.id);
   }
 
   function handleSentenceSelection() {
@@ -424,13 +574,20 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   }
 
   async function handleSaveExpression() {
-    if (!displayed || !sheetExpression) return;
+    if (!displayed || !sheetExpression || saveState === 'saving') return;
+
+    setSaveState('saving');
+    setAiError(null);
 
     try {
-      await toggleSaved(item.id, displayed.id, sheetExpression);
+      const result = await toggleSaved(item.id, displayed.id, sheetExpression);
       const refreshed = await getItem(item.id);
+
       setSavedExpressions(refreshed?.savedExpressions ?? []);
+      if (refreshed) applyNotes(refreshed.segmentNotes ?? {});
+      setSaveState(result.saved ? 'saved' : 'removed');
     } catch (error) {
+      setSaveState('error');
       setAiError(error instanceof Error ? error.message : '표현을 저장하지 못했습니다.');
     }
   }
@@ -519,6 +676,17 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                 ))}
               </p>
 
+              {translationConfirm ? (
+                <ConsentPrompt
+                  scope="translation"
+                  description="이 문장의 한국어 번역을 받을까요?"
+                  onConfirm={confirmTranslation}
+                  onCancel={() => setTranslationConfirm(false)}
+                />
+              ) : null}
+
+              {translationLoading ? <p className="muted">번역을 받는 중…</p> : null}
+
               {translationVisible && translation ? (
                 <p className="translation" data-testid="translation">
                   {translation}
@@ -530,16 +698,18 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                   data-testid="translation-toggle"
                   aria-pressed={translationVisible}
                   onClick={toggleTranslation}
+                  disabled={translationLoading}
                 >
                   {translationVisible ? '번역 숨기기' : '번역 보기'}
                 </Button>
               </div>
 
               {aiError ? <Alert testId="explain-error">{aiError}</Alert> : null}
+
               {item.captionSource.kind !== 'sample' ? (
                 <p className="muted small">
-                  번역·설명은 현재 문장과 고른 표현만 AI 로 보냅니다. 영상 주소·전체 자막은 보내지
-                  않습니다.
+                  번역·설명은 확인을 거쳐 현재 문장과 고른 표현만 AI 로 보냅니다. 영상 주소·전체
+                  자막은 보내지 않습니다.
                 </p>
               ) : null}
             </section>
@@ -680,7 +850,14 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
             </Button>
           </div>
 
-          {sheetLoading ? (
+          {sheetConfirm ? (
+            <ConsentPrompt
+              scope="meaning"
+              description={`‘${sheetExpression}’의 문맥 속 뜻을 물어볼까요?`}
+              onConfirm={confirmMeaning}
+              onCancel={() => setSheetConfirm(false)}
+            />
+          ) : sheetLoading ? (
             <p className="muted">뜻을 찾는 중…</p>
           ) : sheetMeaning ? (
             <p className="explain-meaning">{sheetMeaning}</p>
@@ -692,10 +869,16 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
             data-testid="save-expression"
             variant="primary"
             onClick={handleSaveExpression}
-            disabled={!displayed}
+            disabled={!displayed || saveState === 'saving'}
           >
-            {isSaved ? '저장 해제' : '표현 저장'}
+            {saveState === 'saving' ? '저장 중…' : isSaved ? '저장 해제' : '표현 저장'}
           </Button>
+
+          {saveState === 'saved' || saveState === 'removed' ? (
+            <Alert tone="info" testId="save-status">
+              {saveState === 'saved' ? '표현을 저장했습니다.' : '저장을 해제했습니다.'}
+            </Alert>
+          ) : null}
         </section>
       ) : null}
     </div>

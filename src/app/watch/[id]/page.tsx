@@ -5,12 +5,11 @@
  * 저장 목록에서 온 `?segment=` 링크는 한 번만 적용하고, 찾지 못하면 일반 이어보기로 돌아간다.
  */
 
-import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { StudyPlayer } from '@/components/study-player';
-import { Alert, AppHeader, LinkButton } from '@/components/ui';
+import { Alert, AppHeader, LinkButton, NavLink } from '@/components/ui';
 import { getItem, type LibraryItem } from '@/lib/library';
 
 export default function WatchPage() {
@@ -80,9 +79,9 @@ export default function WatchPage() {
         {status === 'ready' && item ? (
           <>
             <p className="watch-title-row">
-              <Link className="muted" href="/">
+              <NavLink className="muted" href="/">
                 라이브러리
-              </Link>
+              </NavLink>
               <span className="watch-title">{item.title}</span>
             </p>
             <StudyPlayer item={item} initialSegmentId={initialSegmentId} />
