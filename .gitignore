@@ -1,0 +1,25 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# next.js
+.next/
+out/
+
+# tests
+coverage/
+playwright-report/
+test-results/
+blob-report/
+.playwright/
+
+# local env
+.env
+.env.local
+.env.*.local
+
+*.tsbuildinfo
+
+# os / editor
+.DS_Store
+*.log
