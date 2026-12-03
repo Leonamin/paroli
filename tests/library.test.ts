@@ -128,6 +128,27 @@ describe('library', () => {
     expect(loaded?.offsetMs).toBe(-300);
   });
 
+  it('진행 저장과 표현 저장이 동시에 일어나도 서로의 값을 덮지 않는다', async () => {
+    const item = await createItem(sampleItem('intro.mp4'));
+
+    const [, saved] = await Promise.all([
+      setProgress(item.id, 4200),
+      toggleSaved(item.id, 'seg-1', 'listen to'),
+    ]);
+    expect(saved).toEqual({ saved: true });
+
+    const loaded = await getItem(item.id);
+    expect(loaded?.progressMs).toBe(4200);
+    expect(loaded?.savedExpressions ?? []).toHaveLength(1);
+
+    await Promise.all([setProgress(item.id, 4800), setOffset(item.id, 250)]);
+
+    const again = await getItem(item.id);
+    expect(again?.progressMs).toBe(4800);
+    expect(again?.offsetMs).toBe(250);
+    expect(again?.savedExpressions ?? []).toHaveLength(1);
+  });
+
   it('표현을 저장하고 같은 표현을 다시 누르면 해제한다', async () => {
     const item = await createItem(sampleItem('intro.mp4'));
 

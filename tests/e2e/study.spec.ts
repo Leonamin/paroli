@@ -8,7 +8,10 @@ import { expect, test, type Page } from '@playwright/test';
  * 추가: mode-youtube, mode-local, youtube-url, video-input, caption-input, submit-add, add-error
  * 학습: watch, current-sentence, word, segment-row, translation, translation-toggle,
  *       repeat-toggle, play-toggle, prev-sentence, next-sentence, current-sentence-jump,
- *       explain-sheet, save-expression, explain-error, reselect-video, controls
+ *       explain-sheet, save-expression, save-status, explain-error, reselect-video, controls
+ * AI 동의: translation-consent / translation-consent-confirm / translation-consent-cancel,
+ *       meaning-consent / meaning-consent-confirm / meaning-consent-cancel.
+ *       확인 전에는 어떤 요청도 나가지 않고, 취소하면 요청 없이 닫힌다.
  * 저장: saved-list, saved-expression, unsave-expression
  * 상태는 aria-pressed / role="alert" / 텍스트로도 드러나야 한다.
  */
@@ -26,7 +29,12 @@ async function openSample(page: Page) {
 
 async function addLocalVideo(page: Page) {
   await page.goto('/add');
+  // 하이드레이션 전에 입력하면 폼이 네이티브 제출로 새로고침된다.
+  // 라디오 상태 변화가 화면에 반영되는 것을 먼저 확인한다.
+  await page.getByTestId('mode-youtube').check();
+  await expect(page.getByTestId('youtube-url')).toBeVisible();
   await page.getByTestId('mode-local').check();
+  await expect(page.getByTestId('video-input')).toBeVisible();
   await page.getByTestId('video-input').setInputFiles(SAMPLE_VIDEO);
   await page.getByTestId('caption-input').setInputFiles(SAMPLE_CAPTIONS);
   await page.getByTestId('submit-add').click();
@@ -44,6 +52,45 @@ async function ensurePlaying(page: Page) {
   if (paused) await page.getByTestId('play-toggle').click();
 }
 
+/** 반복 재생이 구간 끝에 도달한 뒤 실제 시각이 시작으로 돌아오는지 관찰한다. */
+async function observeLoop(page: Page, startSeconds: number, endSeconds: number) {
+  const deadline = Date.now() + 30_000;
+  let reachedEnd = false;
+  while (Date.now() < deadline) {
+    const time = await videoTime(page);
+    if (time >= endSeconds - 0.6) reachedEnd = true;
+    if (reachedEnd && time < startSeconds + 1) return true;
+    await page.waitForTimeout(80);
+  }
+  return false;
+}
+
+/** /api/explain 응답을 가로채고, 실제로 나간 요청 본문을 순서대로 모은다. */
+async function mockExplain(
+  page: Page,
+  handler: (body: { kind?: string; text?: string; expression?: string }) => {
+    status: number;
+    body: unknown;
+  },
+) {
+  const sent: { kind?: string; text?: string; expression?: string }[] = [];
+  await page.route('**/api/explain', async (route) => {
+    const body = (route.request().postDataJSON() ?? {}) as {
+      kind?: string;
+      text?: string;
+      expression?: string;
+    };
+    sent.push(body);
+    const result = handler(body);
+    await route.fulfill({
+      status: result.status,
+      contentType: 'application/json',
+      body: JSON.stringify(result.body),
+    });
+  });
+  return sent;
+}
+
 test.describe('학습 흐름', () => {
   test('샘플에서 첫 문장을 찾아 반복한다', async ({ page }) => {
     await openSample(page);
@@ -54,8 +101,9 @@ test.describe('학습 흐름', () => {
     await expect(repeat).toHaveAttribute('aria-pressed', 'true');
 
     await ensurePlaying(page);
-
     await expect.poll(() => videoTime(page), { timeout: 10_000 }).toBeGreaterThan(0.1);
+
+    expect(await observeLoop(page, 0, 4)).toBe(true);
     expect(await videoTime(page)).toBeLessThan(4.5);
     await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_FIRST);
   });
@@ -92,6 +140,7 @@ test.describe('학습 흐름', () => {
     await page.getByTestId('word').filter({ hasText: /^slowly$/ }).click();
     await expect(page.getByTestId('explain-sheet')).toBeVisible();
     await page.getByTestId('save-expression').click();
+    await expect(page.getByTestId('save-status')).toContainText('저장');
 
     await page.goto('/saved');
     const saved = page.getByTestId('saved-expression').filter({ hasText: 'slowly' });
@@ -140,6 +189,7 @@ test.describe('학습 흐름', () => {
     await addLocalVideo(page);
 
     await page.getByTestId('translation-toggle').click();
+    await page.getByTestId('translation-consent-confirm').click();
     await expect(page.getByTestId('explain-error')).toBeVisible();
     await expect(page.getByTestId('explain-error')).toContainText('번역');
 
@@ -149,6 +199,65 @@ test.describe('학습 흐름', () => {
     const repeat = page.getByTestId('repeat-toggle');
     await repeat.click();
     await expect(repeat).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('AI 전송은 확인 후에만 일어나고 저장된 번역은 다시 요청하지 않는다', async ({ page }) => {
+    const sent = await mockExplain(page, (body) =>
+      body.kind === 'translation'
+        ? { status: 200, body: { textKo: '도시는 아침 햇빛 속에서 천천히 깨어난다.' } }
+        : { status: 200, body: { meaningKo: 'pause: 잠깐 멈춤.' } },
+    );
+
+    await addLocalVideo(page);
+
+    await page.getByTestId('translation-toggle').click();
+    await expect(page.getByTestId('translation-consent')).toBeVisible();
+    expect(sent).toHaveLength(0);
+
+    await page.getByTestId('translation-consent-cancel').click();
+    await expect(page.getByTestId('translation-consent')).toBeHidden();
+    await expect(page.getByTestId('translation')).toBeHidden();
+    expect(sent).toHaveLength(0);
+
+    await page.getByTestId('translation-toggle').click();
+    await page.getByTestId('translation-consent-confirm').click();
+    await expect(page.getByTestId('translation')).toContainText('도시는 아침');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].kind).toBe('translation');
+    expect(sent[0].text).toContain('The city wakes');
+
+    await page.reload();
+    await page.getByTestId('reselect-video').setInputFiles(SAMPLE_VIDEO);
+    await expect(page.getByTestId('current-sentence')).toBeVisible();
+    await page.getByTestId('translation-toggle').click();
+    await expect(page.getByTestId('translation')).toContainText('도시는 아침');
+    expect(sent).toHaveLength(1);
+  });
+
+  test('표현 설명도 확인 후에만 요청한다', async ({ page }) => {
+    const sent = await mockExplain(page, () => ({
+      status: 200,
+      body: { meaningKo: 'pause: 잠깐 멈춤. 문장을 다시 듣기 위해 멈추는 행동.' },
+    }));
+
+    await addLocalVideo(page);
+
+    await page.getByTestId('word').filter({ hasText: /^slowly$/ }).click();
+    await expect(page.getByTestId('explain-sheet')).toBeVisible();
+    await expect(page.getByTestId('meaning-consent')).toBeVisible();
+    expect(sent).toHaveLength(0);
+
+    await page.getByTestId('meaning-consent-cancel').click();
+    await expect(page.getByTestId('meaning-consent')).toBeHidden();
+    expect(sent).toHaveLength(0);
+
+    await page.getByRole('button', { name: '닫기' }).click();
+    await page.getByTestId('word').filter({ hasText: /^slowly$/ }).click();
+    await page.getByTestId('meaning-consent-confirm').click();
+    await expect(page.getByTestId('explain-sheet')).toContainText('잠깐 멈춤');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].kind).toBe('context');
+    expect(sent[0].expression).toBe('slowly');
   });
 
   for (const width of [320, 390, 768, 1280]) {

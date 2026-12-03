@@ -33,9 +33,9 @@ export default defineConfig({
   ],
   webServer: {
     command: isProd
-      ? `pnpm exec next start -H 0.0.0.0 -p ${port}`
-      : `pnpm exec next dev -H 0.0.0.0 -p ${port}`,
-    port,
+      ? `node ./node_modules/next/dist/bin/next start -H 0.0.0.0 -p ${port}`
+      : `node ./node_modules/next/dist/bin/next dev -H 0.0.0.0 -p ${port}`,
+    url: baseURL,
     reuseExistingServer: false,
     timeout: 180_000,
     stdout: 'pipe',

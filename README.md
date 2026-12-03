@@ -47,6 +47,8 @@ tests/              단위 테스트, E2E, 수동 점검표
 
 `public/sample/intro.mp4`(12초, 640×360, H.264/AAC)와 `public/sample/intro.vtt`는 이 저장소에서 ffmpeg로 직접 만든 자산입니다. 외부 영상·자막을 쓰지 않았습니다. 문장과 번역도 직접 작성했습니다.
 
+**음성 안내:** 영상의 음성은 녹음이 아니라 ffmpeg `flite`(voice `slt`)로 이 저장소의 세 문장을 합성해 VTT 구간(0·4·8초)에 맞춰 넣은 음성입니다. 외부 음원을 사용하지 않았고, 각 구간 RMS는 약 −19dB로 실제로 들립니다. 음질·억양은 사람 녹음이 아닙니다.
+
 | 구간 | 영어 원문 | 한국어 번역 (직접 작성) | 참고 표현 |
 | --- | --- | --- | --- |
 | 0–4초 | The city wakes slowly in the morning light. | 도시는 아침 햇빛 속에서 천천히 깨어난다. | `wakes` — wake: 잠에서 깨다. 도시를 사람처럼 표현했다. |
@@ -81,8 +83,13 @@ tests/              단위 테스트, E2E, 수동 점검표
 | --- | --- |
 | 라이브러리 `/` | `library`, `start-sample`, `add-link`, `library-item` |
 | 추가 `/add` | `mode-youtube`, `mode-local`, `youtube-url`, `video-input`, `caption-input`, `submit-add`, `add-error` |
-| 학습 `/watch/[id]` | `watch`, `current-sentence`, `word`, `segment-row`, `translation`, `translation-toggle`, `repeat-toggle`, `play-toggle`, `prev-sentence`, `next-sentence`, `current-sentence-jump`, `explain-sheet`, `save-expression`, `explain-error`, `reselect-video`, `controls` |
+| 학습 `/watch/[id]` | `watch`, `current-sentence`, `word`, `segment-row`, `translation`, `translation-toggle`, `repeat-toggle`, `play-toggle`, `prev-sentence`, `next-sentence`, `current-sentence-jump`, `explain-sheet`, `save-expression`, `save-status`, `explain-error`, `reselect-video`, `controls` |
+| AI 동의 | 번역 `translation-consent` / `-confirm` / `-cancel`, 설명 `meaning-consent` / `-confirm` / `-cancel`. 확인 전에는 어떤 AI 요청도 나가지 않는다 |
 | 저장 `/saved` | `saved-list`, `saved-expression`, `unsave-expression` |
+
+## 오프라인 동선
+
+서비스 워커는 `/`와 `/saved`, 방문한 학습 주소, 앱 문서·정적 스크립트/스타일·샘플 자산만 캐시합니다. 오프라인에서 `/saved`는 캐시된 화면이 아니라 IndexedDB에서 저장한 표현을 다시 읽어 보여 줍니다. 방문했던 로컬 학습 화면에서는 파일을 다시 고르면 재생할 수 있고, 방문하지 않은 학습 주소는 `/saved`로 복구됩니다. YouTube 재생과 새 AI 요청은 네트워크가 필요합니다.
 
 ## 수동 확인
 
