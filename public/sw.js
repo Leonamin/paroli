@@ -1,12 +1,14 @@
 /*
  * Paroli 서비스 워커 — 설치형 PWA 의 제한된 오프라인.
  *
- * 캐시하는 것: 같은 출처의 앱 문서, 정적 스크립트/스타일, 미리 받아 둔 자체 제작 샘플 자산.
- * 캐시하지 않는 것: 타사(YouTube) 재생 요청, 사용자 파일, `/api/` 요청과 응답.
+ * 캐시 허용 목록
+ * - 문서: `/`, `/saved`, `/add`, `/watch/<id>` 만.
+ * - 비문서: `/_next/static/` 의 정적 자산과 아래 PRECACHE_ASSETS 에 선언한 파일만.
+ * 그 밖의 `/api/` 요청, 임의의 같은 출처 GET, RSC 요청은 저장하지 않는다.
  * IndexedDB 는 건드리지 않는다. 저장 목록·진행 기록은 화면이 IndexedDB 에서 직접 읽는다.
  */
 
-const CACHE_NAME = 'paroli-cache-v2';
+const CACHE_NAME = 'paroli-cache-v3';
 const PRECACHE_PAGES = ['/', '/saved'];
 const PRECACHE_ASSETS = [
   '/manifest.webmanifest',
@@ -17,6 +19,22 @@ const PRECACHE_ASSETS = [
   '/icons/apple-touch-icon.png',
 ];
 
+const DOCUMENT_PATHS = new Set(['/', '/saved', '/add']);
+const STATIC_PREFIX = '/_next/static/';
+
+function isCacheableDocument(pathname) {
+  if (DOCUMENT_PATHS.has(pathname)) return true;
+  return /^\/watch\/[^/]+\/?$/.test(pathname);
+}
+
+function isCacheableAsset(url) {
+  if (url.origin !== self.location.origin) return false;
+  if (url.pathname.startsWith('/api/')) return false;
+  if (url.pathname.startsWith(STATIC_PREFIX)) return true;
+
+  return PRECACHE_ASSETS.includes(url.pathname);
+}
+
 async function safePut(cache, request, response) {
   try {
     await cache.put(request, response);
@@ -26,17 +44,26 @@ async function safePut(cache, request, response) {
   }
 }
 
-async function addQuietly(cache, url) {
+async function addQuietly(cache, rawUrl) {
+  let url;
   try {
-    const response = await fetch(new Request(url, { cache: 'reload' }));
+    url = new URL(rawUrl, self.location.origin);
+  } catch {
+    return;
+  }
+
+  if (!isCacheableAsset(url)) return;
+
+  try {
+    const response = await fetch(new Request(url.href, { cache: 'reload' }));
     if (!response.ok) return;
-    await safePut(cache, url, response.clone());
+    await safePut(cache, url.href, response.clone());
   } catch {
     // 한 자산이 없어도 나머지 캐시는 유지한다.
   }
 }
 
-/** 문서 HTML 안의 같은 출처 정적 자산 경로를 모두 찾는다(RSC 페이로드의 청크 참조 포함). */
+/** 문서 HTML 안의 같은 출처 정적 자산 경로를 모은다(RSC 페이로드의 청크 참조 포함). */
 function collectAssetUrls(html) {
   const urls = new Set();
 
@@ -54,15 +81,17 @@ function collectAssetUrls(html) {
     match = tagPattern.exec(html);
   }
 
-  return [...urls];
+  return [...urls].filter((url) => isCacheableAsset(new URL(url, self.location.origin)));
 }
 
 /**
- * 화면 문서를 미리 받아 두고, 그 문서가 실행에 필요로 하는 스크립트/스타일도 함께 받는다.
+ * 화면 문서를 미리 받아 두고, 그 문서가 실행에 필요로 하는 정적 자산도 함께 받는다.
  * 이렇게 해야 설치 직후 방문하지 않은 `/saved` 도 오프라인에서 초기화되어 IndexedDB 를 읽는다.
  */
 async function precacheDocument(cache, url) {
   try {
+    if (!isCacheableDocument(new URL(url, self.location.origin).pathname)) return;
+
     const response = await fetch(new Request(url, { cache: 'reload' }));
     if (!response.ok) return;
 
@@ -99,18 +128,20 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function handleNavigation(request) {
+async function handleNavigation(request, url) {
   const cache = await caches.open(CACHE_NAME);
 
   try {
     const response = await fetch(request);
-    if (response.ok) await safePut(cache, request, response.clone());
+    if (response.ok && isCacheableDocument(url.pathname)) {
+      await safePut(cache, request, response.clone());
+    }
     return response;
   } catch {
     const cached = await cache.match(request, { ignoreSearch: true });
     if (cached) return cached;
 
-    // 방문하지 않은 학습 주소는 저장 목록으로 복구한다. 문서는 설치 때 미리 받아 둔다.
+    // 방문하지 않았거나 허용 목록 밖인 주소는 저장 목록으로 복구한다.
     const saved = await cache.match('/saved');
     if (saved) return Response.redirect(new URL('/saved', self.location.origin).href, 302);
 
@@ -147,9 +178,12 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return;
 
   if (request.mode === 'navigate') {
-    event.respondWith(handleNavigation(request));
+    event.respondWith(handleNavigation(request, url));
     return;
   }
+
+  // 정적 자산만 다룬다. RSC·임의 GET 은 브라우저에 그대로 맡긴다.
+  if (!isCacheableAsset(url)) return;
 
   event.respondWith(handleAsset(request));
 });

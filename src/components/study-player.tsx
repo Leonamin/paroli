@@ -33,7 +33,12 @@ import {
   type PlaybackState,
   type PlayerAdapter,
 } from '@/lib/playback';
-import { loadSampleFile, sampleExpression, sampleTranslation } from '@/lib/sample';
+import {
+  loadSampleFile,
+  SAMPLE_EXPRESSIONS,
+  sampleExpression,
+  sampleTranslation,
+} from '@/lib/sample';
 
 /**
  * 방금 고른 로컬 파일을 이 탭 안에서만 기억한다.
@@ -55,6 +60,37 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'removed' | 'error';
 
 function normalizeExpression(expression: string): string {
   return expression.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * 저장된 문맥 뜻을 찾는다.
+ * `constructor`·`__proto__` 처럼 객체 프로토타입에서 상속되는 이름은
+ * 직접 저장한 적이 없으면 미저장 표현으로 본다.
+ */
+function storedMeaning(
+  notes: Record<string, SegmentNotes>,
+  segmentId: string,
+  expression: string,
+): string | null {
+  if (!Object.hasOwn(notes, segmentId)) return null;
+
+  const meanings = notes[segmentId]?.meanings;
+  if (!meanings) return null;
+
+  const key = normalizeExpression(expression);
+  if (!Object.hasOwn(meanings, key)) return null;
+
+  const value = meanings[key];
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+/** 샘플 사전도 상속된 이름을 걸러 내고 문자열만 쓴다. */
+function sampleMeaning(expression: string): string | null {
+  const key = normalizeExpression(expression);
+  if (!Object.hasOwn(SAMPLE_EXPRESSIONS, key)) return null;
+
+  const value = sampleExpression(expression);
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
 function ConsentPrompt({
@@ -389,7 +425,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     if (!displayed) return;
 
     const segmentId = displayed.id;
-    const stored = segmentNotes[segmentId]?.meanings?.[normalizeExpression(expression)] ?? null;
+    const stored = storedMeaning(segmentNotes, segmentId, expression);
 
     openerRef.current = opener;
     sheetExpressionRef.current = expression;
@@ -404,7 +440,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     if (stored) return;
 
     if (item.captionSource.kind === 'sample') {
-      setSheetMeaning(sampleExpression(expression));
+      setSheetMeaning(sampleMeaning(expression));
       return;
     }
 

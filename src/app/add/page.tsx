@@ -7,7 +7,7 @@
  */
 
 import { useRouter } from 'next/navigation';
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 
 import { AppHeader, Alert, Button, Field } from '@/components/ui';
 import { toSegments } from '@/lib/captions';
@@ -33,6 +33,12 @@ export default function AddPage() {
   const [confirmedWarnings, setConfirmedWarnings] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 이벤트 처리기가 붙기 전에 폼이 제출되면 파일 입력이 기본 제출로 사라진다.
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   function changeMode(nextMode: ImportMode) {
     setMode(nextMode);
@@ -171,6 +177,7 @@ export default function AddPage() {
                 value="local"
                 data-testid="mode-local"
                 checked={mode === 'local'}
+                disabled={!hydrated}
                 onChange={() => changeMode('local')}
               />
               내 영상 파일 + 자막
@@ -182,6 +189,7 @@ export default function AddPage() {
                 value="youtube"
                 data-testid="mode-youtube"
                 checked={mode === 'youtube'}
+                disabled={!hydrated}
                 onChange={() => changeMode('youtube')}
               />
               YouTube 링크 + 자막
@@ -195,12 +203,14 @@ export default function AddPage() {
               hint="watch·shorts 주소와 youtu.be 주소만 받습니다. 자막은 자동으로 가져오지 않습니다."
             >
               <input
+                key="youtube-url"
                 id="youtube-url"
                 data-testid="youtube-url"
                 type="url"
                 inputMode="url"
                 placeholder="https://www.youtube.com/watch?v=…"
                 value={youtubeUrl}
+                disabled={!hydrated}
                 onChange={(event) => setYoutubeUrl(event.target.value)}
                 aria-describedby="youtube-url-hint"
               />
@@ -212,10 +222,12 @@ export default function AddPage() {
               hint="MP4 또는 WebM. 이 브라우저가 재생할 수 있는 파일만 열립니다."
             >
               <input
+                key="video-input"
                 id="video-input"
                 data-testid="video-input"
                 type="file"
                 accept="video/mp4,video/webm"
+                disabled={!hydrated}
                 onChange={(event) => setVideoFile(event.target.files?.[0] ?? null)}
                 aria-describedby="video-input-hint"
               />
@@ -232,6 +244,7 @@ export default function AddPage() {
               data-testid="caption-input"
               type="file"
               accept=".srt,.vtt,text/vtt,application/x-subrip"
+              disabled={!hydrated}
               onChange={changeCaptionFile}
               aria-describedby="caption-input-hint"
             />
@@ -251,7 +264,7 @@ export default function AddPage() {
               data-testid="submit-add"
               type="submit"
               variant="primary"
-              disabled={busy}
+              disabled={!hydrated || busy}
             >
               {busy ? '추가하는 중…' : warnings.length > 0 ? '이대로 추가' : '학습 시작'}
             </Button>
