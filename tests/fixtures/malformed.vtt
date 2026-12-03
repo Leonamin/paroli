@@ -1,0 +1,18 @@
+WEBVTT
+
+NOTE 이 파일은 잘못된 시간 표기를 하나 포함합니다. 파서는 경고를 남기고 나머지 큐를 살려야 합니다.
+
+STYLE
+::cue {
+  color: lime;
+}
+
+broken
+00:00:0A.000 --> 00:00:04.000
+This cue has a broken timestamp.
+
+00:00:04.000 --> 00:00:08.000
+This cue is fine.
+
+00:00:08.000 --> 00:00:12.000 align:start position:10%
+Another good cue.

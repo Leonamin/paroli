@@ -1,0 +1,162 @@
+import 'fake-indexeddb/auto';
+
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  createItem,
+  deleteItem,
+  getItem,
+  listItems,
+  setOffset,
+  setProgress,
+  toggleSaved,
+} from '@/lib/library';
+
+/**
+ * 보관 계약
+ * - createItem(input) -> Item: { id, title, media, captionSource, cues, segments,
+ *   progressMs, offsetMs, savedExpressions, createdAt }
+ * - setProgress(id, ms) / setOffset(id, ms): 항목의 진행 위치(ms)·보정값(ms)
+ * - toggleSaved(id, segmentId, expression) -> boolean: 항목+구간+표현 단위로 중복 없이 저장/해제
+ * - deleteItem(id): 항목과 연결된 진행·보정·표현을 함께 삭제
+ * - 저장소 이름은 'paroli' (테스트가 초기화에 사용한다)
+ * 테스트는 매 케이스마다 deleteDatabase('paroli') 로 초기화한다.
+ * 라이브러리는 캐시한 연결에서 'versionchange'/'blocked' 를 받으면 연결을 닫아
+ * 초기화가 막히지 않게 해야 한다.
+ */
+const DB_NAME = 'paroli';
+
+async function resetDatabase() {
+  const names = new Set<string>([DB_NAME]);
+  const databases = await indexedDB.databases?.();
+  for (const info of databases ?? []) {
+    if (info.name) names.add(info.name);
+  }
+  for (const name of names) {
+    await new Promise<void>((resolve) => {
+      const request = indexedDB.deleteDatabase(name);
+      request.onsuccess = () => resolve();
+      request.onerror = () => resolve();
+      request.onblocked = () => resolve();
+    });
+  }
+}
+
+/** 삭제가 연결 자료까지 지웠는지 확인하기 위해 저장소 전체를 훑는다. */
+async function dumpDatabase(): Promise<string> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
+  const records: unknown[] = [];
+  const storeNames = Array.from(db.objectStoreNames);
+  for (const storeName of storeNames) {
+    const store = db.transaction(storeName, 'readonly').objectStore(storeName);
+    const entries = await new Promise<unknown[]>((resolve, reject) => {
+      const request = store.getAll();
+      request.onsuccess = () => resolve(request.result as unknown[]);
+      request.onerror = () => reject(request.error);
+    });
+    records.push(...entries);
+  }
+  db.close();
+  return JSON.stringify(records);
+}
+
+const sampleItem = (title: string) => ({
+  title,
+  media: {
+    kind: 'local' as const,
+    fileIdentity: { name: 'intro.mp4', size: 2048, lastModified: 1_700_000_000_000 },
+  },
+  captionSource: 'file' as const,
+  cues: [
+    { id: 'cue-1', startMs: 0, endMs: 1500, text: 'The city wakes' },
+    { id: 'cue-2', startMs: 1500, endMs: 3000, text: 'slowly.' },
+  ],
+  segments: [
+    { id: 'seg-1', cueIds: ['cue-1', 'cue-2'], startMs: 0, endMs: 3000, text: 'The city wakes slowly.' },
+  ],
+});
+
+beforeAll(() => {
+  expect(typeof indexedDB).toBe('object');
+});
+
+beforeEach(async () => {
+  await resetDatabase();
+});
+
+describe('library', () => {
+  it('항목을 만들고 다시 읽고 목록으로 돌려준다', async () => {
+    const created = await createItem(sampleItem('intro.mp4'));
+
+    expect(created.id).toBeTruthy();
+    expect(created.title).toBe('intro.mp4');
+    expect(created.media.kind).toBe('local');
+
+    const loaded = await getItem(created.id);
+    expect(loaded?.id).toBe(created.id);
+    expect(loaded?.segments).toHaveLength(1);
+
+    const list = await listItems();
+    expect(list.map(({ id }) => id)).toContain(created.id);
+  });
+
+  it('항목마다 다른 ID 를 만든다', async () => {
+    const first = await createItem(sampleItem('first.mp4'));
+    const second = await createItem(sampleItem('second.mp4'));
+
+    expect(first.id).not.toBe(second.id);
+    const list = await listItems();
+    expect(list).toHaveLength(2);
+  });
+
+  it('진행 위치와 자막 보정값을 저장한다', async () => {
+    const item = await createItem(sampleItem('intro.mp4'));
+
+    await setProgress(item.id, 1250);
+    await setOffset(item.id, -300);
+
+    const loaded = await getItem(item.id);
+    expect(loaded?.progressMs).toBe(1250);
+    expect(loaded?.offsetMs).toBe(-300);
+  });
+
+  it('표현을 저장하고 같은 표현을 다시 누르면 해제한다', async () => {
+    const item = await createItem(sampleItem('intro.mp4'));
+
+    const saved = await toggleSaved(item.id, 'seg-1', 'listen to');
+    expect(saved).toBe(true);
+
+    const afterSave = await getItem(item.id);
+    const expressions = afterSave?.savedExpressions ?? [];
+    expect(expressions).toHaveLength(1);
+    expect(expressions[0]).toMatchObject({ segmentId: 'seg-1', expression: 'listen to' });
+
+    const removed = await toggleSaved(item.id, 'seg-1', 'listen to');
+    expect(removed).toBe(false);
+
+    const afterRemove = await getItem(item.id);
+    expect(afterRemove?.savedExpressions ?? []).toHaveLength(0);
+  });
+
+  it('항목을 지우면 진행·보정·저장 표현도 함께 사라진다', async () => {
+    const item = await createItem(sampleItem('intro.mp4'));
+    await setProgress(item.id, 2000);
+    await setOffset(item.id, 150);
+    await toggleSaved(item.id, 'seg-1', 'listen to');
+
+    expect(await dumpDatabase()).toContain(item.id);
+
+    await deleteItem(item.id);
+
+    expect(await getItem(item.id)).toBeNull();
+    expect((await listItems()).map(({ id }) => id)).not.toContain(item.id);
+    const remaining = await dumpDatabase();
+    expect(remaining).not.toContain(item.id);
+    expect(remaining).not.toContain('listen to');
+  });
+});

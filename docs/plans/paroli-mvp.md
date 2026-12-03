@@ -82,7 +82,7 @@ P0는 첫 출시, P1은 첫 출시 직후의 훈련 확장, P2는 검증 후 확
 
 ### T0 [bulk] — 프로젝트 기반
 
-- 파일: `package.json`, `pnpm-lock.yaml`, `.gitignore`, `.node-version`, `tsconfig.json`, `next.config.ts`, `next-env.d.ts`, `vitest.config.ts`, `playwright.config.ts`, `src/app/layout.tsx`, `README.md`.
+- 파일: `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.gitignore`, `.node-version`, `AGENTS.md`(Next 자동 생성), `tsconfig.json`, `next.config.ts`, `next-env.d.ts`, `vitest.config.ts`, `playwright.config.ts`, `src/app/layout.tsx`, `README.md`.
 - Node 24 LTS, Next.js 16 계열, React, Vitest, Playwright를 호환 버전으로 고정한다. `dev`는 `next dev -H 0.0.0.0`, `test`는 `vitest run`, `typecheck`는 `tsc --noEmit`. Playwright는 기본적으로 학습 테스트만 개발 서버에서 실행하고, `PAROLI_E2E_PROD=1`일 때는 두 테스트를 모두 3100번 포트의 프로덕션 서버에서 실행한다. 테스트 환경에서 외부 AI 키를 비활성화한다. 생성 파일이 추가로 필요하면 계획을 수정하고 나서 진행한다.
 
 ### T1 [impl] — 가져오기, 자막 정규화, 저장
@@ -107,7 +107,7 @@ P0는 첫 출시, P1은 첫 출시 직후의 훈련 확장, P2는 검증 후 확
 
 ### T4 [impl] — 모바일 학습 흐름 및 디자인
 
-- 파일: `src/app/page.tsx`, `src/app/add/page.tsx`, `src/app/watch/[id]/page.tsx`, `src/app/saved/page.tsx`, `src/app/globals.css`, `src/components/ui.tsx`, `src/components/study-player.tsx`, `src/lib/sample.ts`.
+- 파일: `src/app/page.tsx`, `src/app/add/page.tsx`, `src/app/watch/[id]/page.tsx`, `src/app/saved/page.tsx`, `src/app/globals.css`, `src/app/layout.tsx`(공통 CSS import), `src/components/ui.tsx`, `src/components/study-player.tsx`, `src/lib/sample.ts`.
 - 위 화면·디자인 계약의 구현. `StudyPlayer`는 자막 행을 선택한 경우 시간을 이동(기존 재생/정지 상태 유지), 현재 문장의 텍스트에서 단어를 누르거나 원문의 짧은 범위를 직접 선택해 설명과 저장을 제공한다. 설명을 열면 현재 영상은 일시정지하며 닫아도 자동 재생하지 않는다. 번역 표시 토글 경로와 자막 보정은 반복 제어 옆의 인접 메뉴에 둔다. 저장 목록에서 원본 영상·구간 링크로 이동. `useProgress`는 재생 중 2초 간격 및 명시적 일시정지 시 위치를 저장하고, 복원 시 마지막 위치에서 정지 상태로 표시한다. 입력 오류·지원하지 않는 형식·오프라인·영상 재선택·설명 실패의 복구 경로를 제공한다.
 
 ### T5 [impl] — PWA 설치와 제한된 오프라인
@@ -119,6 +119,7 @@ P0는 첫 출시, P1은 첫 출시 직후의 훈련 확장, P2는 검증 후 확
 
 - 파일: `public/sample/intro.mp4`, `public/sample/intro.vtt`, `tests/fixtures/sample.srt`, `tests/fixtures/malformed.vtt`, `tests/captions.test.ts`, `tests/sources.test.ts`, `tests/library.test.ts`, `tests/playback.test.ts`, `tests/explain.test.ts`, `tests/e2e/study.spec.ts`, `tests/e2e/pwa.spec.ts`, `tests/manual/mobile.md`, `package.json`, `pnpm-lock.yaml`.
 - 자체 제작 음성·영상과 직접 작성한 번역 예문을 사용한다. 자동 테스트는 가짜 YouTube 어댑터/플레이어 시계와 AI 응답을 사용하며 외부 서비스를 호출하지 않는다. 수동 테스트는 실제 YouTube와 iOS/Android 설치를 확인하고 기기·브라우저·재현 결과를 남긴다.
+- **기반 커밋 이후 `bulk` 보완 범위:** `tests/library.test.ts`의 `captionSource` fixture와 `toggleSaved` 결과를 위의 확정 계약과 맞추고 공백·대소문자 중복 사례를 추가한다. `tests/explain.test.ts`에서는 미설정·검증 테스트와 별개로 서버 설정과 `fetch`를 가짜로 주입해 요청 최소화 및 동시 호출 429, 제공자 오류 502를 검증한다. 유효성 검사 → 미설정 검사 → 제한 검사 순서다. 가짜 호출은 실제 성공·오류 테스트에서만 활성화한다. `vitest.config.ts`, `playwright.config.ts`는 `PAROLI_AI_URL`도 비운다. 실행 불가를 넘어 다음 단계에서 각 동작 단언 실패·성공을 확인한다. 이 보완에 지정된 테스트/설정 외 파일은 수정하지 않는다.
 
 ### T7 [escalate] — 취득 기능 활성화와 공개 운영
 
