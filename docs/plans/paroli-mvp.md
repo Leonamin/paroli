@@ -72,6 +72,14 @@ P0는 첫 출시, P1은 첫 출시 직후의 훈련 확장, P2는 검증 후 확
 
 **구현 착수 신호:** `implementer`에게 첫 호출이 왔을 때 현재 브랜치에 `test: Paroli 개발 기반과 초기 검증 추가` 커밋이 아직 없다면 작업 트리를 변경하지 않는다. 이때는 T1~T5의 계약 모순이나 착수 장애만 계획 문서에서 검토하고 응답을 종료한다. 설계자가 T0·T6을 확인해 해당 커밋을 만든 후 같은 계획으로 다시 호출하면 구현을 시작한다.
 
+### 착수 검토에서 고정한 계약
+
+- 자막 파서는 `{cues, warnings}`를 반환하고, 형식 불일치·유효 큐 없음·입력 제한 초과는 오류를 던진다. VTT는 `WEBVTT` 헤더를 요구하고 SRT는 그 헤더를 거부한다. 2 MiB 제한은 입력의 UTF-8 바이트 기준이며 파일 입력에서도 `File.size`로 미리 확인한다. 큐/구간 ID는 파일 내 입력 순번·구간의 첫 큐 ID로 결정하고 정렬이나 재파싱 시 새로 생성하지 않는다. 단일 큐가 12초를 넘는 경우는 쪼개지 않는다. 자막 출처는 `{kind: 'sample' | 'user-file', label: string}`으로 구별한다.
+- IndexedDB의 앱 데이터는 `items` 저장소(키 `id`)의 항목에 진행, 보정, 저장한 표현, 선택적 설명을 함께 둔다. 항목 삭제로 관련 데이터가 같이 삭제된다. `toggleSaved`는 앞뒤·연속 공백과 대소문자를 정규화해 항목 내 구간별 중복을 확인하고 `{saved: boolean}`을 반환하되, 표시에는 최초 원문을 사용한다. 테스트는 공개 저장 인터페이스를 사용하고 `fake-indexeddb/auto`를 `tests/library.test.ts`에서 직접 불러온다. 공용 mock 파일 없이 필요한 테스트 범위에만 fixture를 둔다.
+- `PlayerAdapter.seek(ms)`는 `Promise<void>`이다. HTML은 실제 시간 반영/`seeked` 후 완료, IFrame은 실제 시계가 목표 부근에 도달하거나 제한시간(최대 2초)을 넘으면 해제한다. 지원 목록에 없는 배속은 변경하지 않는다. 저장 목록의 구간 링크는 `/watch/<id>?segment=<segment-id>`이며 숫자 시각을 URL에 중복 저장하지 않는다. 해당 구간을 찾지 못하면 일반 이어보기로 복구한다. 번역·보정 도구는 인라인 확장, 표현 설명은 별도 시트/패널이다.
+- AI 경로는 `PAROLI_AI_URL`(서버에 설정한 HTTPS Chat Completions 호환 엔드포인트 전체 URL), `PAROLI_AI_API_KEY`, `PAROLI_AI_MODEL` 중 하나라도 없으면 `503`이다. 활성 호출이 있을 때 새 호출은 대기시키지 않고 `429`, 8초 시간 초과는 다른 외부 호출 실패와 같이 `502`를 반환한다. 샘플의 수동 번역과 설명은 T4의 `src/lib/sample.ts`에서 클라이언트가 읽으며 T3 API는 샘플을 처리하지 않는다. 기본 테스트 실행은 실제 키 없이 수행한다.
+- 오프라인 내비게이션의 복구 목적지인 `/saved`와 `/`는 처음 서비스 워커를 설치할 때 미리 캐시한다. Next.js의 미방문 주소나 오프라인 클라이언트 이동으로 서버 요청이 필요할 때, 캐시된 문서에 일반 페이지 이동으로 돌아가는 대안을 제공한다. `/saved`의 데이터는 캐시 HTML이 아니라 IndexedDB에서 읽는다.
+
 ### T0 [bulk] — 프로젝트 기반
 
 - 파일: `package.json`, `pnpm-lock.yaml`, `.gitignore`, `.node-version`, `tsconfig.json`, `next.config.ts`, `next-env.d.ts`, `vitest.config.ts`, `playwright.config.ts`, `src/app/layout.tsx`, `README.md`.
