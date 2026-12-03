@@ -44,6 +44,7 @@ export default defineConfig({
       PAROLI_DISABLE_AI: '1',
       PAROLI_AI_PROVIDER: '',
       PAROLI_AI_MODEL: '',
+      PAROLI_AI_URL: '',
       PAROLI_AI_API_KEY: '',
       PAROLI_AI_BASE_URL: '',
       OPENAI_API_KEY: '',

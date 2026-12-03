@@ -17,8 +17,11 @@ import {
  * - createItem(input) -> Item: { id, title, media, captionSource, cues, segments,
  *   progressMs, offsetMs, savedExpressions, createdAt }
  * - setProgress(id, ms) / setOffset(id, ms): 항목의 진행 위치(ms)·보정값(ms)
- * - toggleSaved(id, segmentId, expression) -> boolean: 항목+구간+표현 단위로 중복 없이 저장/해제
+ * - toggleSaved(id, segmentId, expression) -> { saved: boolean }
+ *   앞뒤·연속 공백과 대소문자를 정규화해 항목+구간별 중복을 확인하고 저장/해제한다.
+ *   표시에는 처음 저장할 때 넘긴 원문을 쓴다.
  * - deleteItem(id): 항목과 연결된 진행·보정·표현을 함께 삭제
+ * - 자막 출처는 { kind: 'sample' | 'user-file', label: string } 로 구별한다.
  * - 저장소 이름은 'paroli' (테스트가 초기화에 사용한다)
  * 테스트는 매 케이스마다 deleteDatabase('paroli') 로 초기화한다.
  * 라이브러리는 캐시한 연결에서 'versionchange'/'blocked' 를 받으면 연결을 닫아
@@ -71,7 +74,7 @@ const sampleItem = (title: string) => ({
     kind: 'local' as const,
     fileIdentity: { name: 'intro.mp4', size: 2048, lastModified: 1_700_000_000_000 },
   },
-  captionSource: 'file' as const,
+  captionSource: { kind: 'user-file' as const, label: 'sample.srt' },
   cues: [
     { id: 'cue-1', startMs: 0, endMs: 1500, text: 'The city wakes' },
     { id: 'cue-2', startMs: 1500, endMs: 3000, text: 'slowly.' },
@@ -128,19 +131,53 @@ describe('library', () => {
   it('표현을 저장하고 같은 표현을 다시 누르면 해제한다', async () => {
     const item = await createItem(sampleItem('intro.mp4'));
 
-    const saved = await toggleSaved(item.id, 'seg-1', 'listen to');
-    expect(saved).toBe(true);
+    const saved = await toggleSaved(item.id, 'seg-1', 'Listen to');
+    expect(saved).toEqual({ saved: true });
 
     const afterSave = await getItem(item.id);
     const expressions = afterSave?.savedExpressions ?? [];
     expect(expressions).toHaveLength(1);
-    expect(expressions[0]).toMatchObject({ segmentId: 'seg-1', expression: 'listen to' });
+    expect(expressions[0]).toMatchObject({ segmentId: 'seg-1', expression: 'Listen to' });
 
-    const removed = await toggleSaved(item.id, 'seg-1', 'listen to');
-    expect(removed).toBe(false);
+    const removed = await toggleSaved(item.id, 'seg-1', 'Listen to');
+    expect(removed).toEqual({ saved: false });
 
     const afterRemove = await getItem(item.id);
     expect(afterRemove?.savedExpressions ?? []).toHaveLength(0);
+  });
+
+  it('공백과 대소문자가 다른 같은 표현은 중복 저장하지 않고 해제한다', async () => {
+    const item = await createItem(sampleItem('intro.mp4'));
+
+    expect(await toggleSaved(item.id, 'seg-1', 'Listen to')).toEqual({ saved: true });
+
+    const replayed = await toggleSaved(item.id, 'seg-1', '  listen   TO  ');
+    expect(replayed).toEqual({ saved: false });
+
+    const after = await getItem(item.id);
+    expect(after?.savedExpressions ?? []).toHaveLength(0);
+  });
+
+  it('같은 표현이라도 구간이 다르면 따로 저장한다', async () => {
+    const item = await createItem({
+      ...sampleItem('intro.mp4'),
+      segments: [
+        {
+          id: 'seg-1',
+          cueIds: ['cue-1', 'cue-2'],
+          startMs: 0,
+          endMs: 3000,
+          text: 'The city wakes slowly.',
+        },
+        { id: 'seg-2', cueIds: ['cue-2'], startMs: 3000, endMs: 4000, text: 'Again.' },
+      ],
+    });
+
+    expect(await toggleSaved(item.id, 'seg-1', 'listen to')).toEqual({ saved: true });
+    expect(await toggleSaved(item.id, 'seg-2', 'listen to')).toEqual({ saved: true });
+
+    const after = await getItem(item.id);
+    expect(after?.savedExpressions ?? []).toHaveLength(2);
   });
 
   it('항목을 지우면 진행·보정·저장 표현도 함께 사라진다', async () => {
