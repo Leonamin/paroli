@@ -305,3 +305,38 @@ describe('구간 반복', () => {
     engine.dispose();
   });
 });
+
+describe('연속 탐색', () => {
+  it('이동이 끝나기 전에 다른 문장을 고르면 마지막으로 고른 위치에 도착한다', async () => {
+    const device = createAdapter();
+    let release: (() => void) | null = null;
+    const originalSeek = device.adapter.seek;
+    device.adapter.seek = async (target: number) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await originalSeek(target);
+    };
+    const engine = createPlaybackEngine(device.adapter, { pollIntervalMs: 50 });
+
+    const first = engine.seekTo(5000);
+    const second = engine.seekTo(9000);
+    const third = engine.seekTo(12_000);
+
+    while (device.seeks.at(-1) !== 12_000) {
+      await Promise.resolve();
+      if (release) {
+        const next: () => void = release;
+        release = null;
+        next();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await Promise.all([first, second, third]);
+
+    expect(device.seeks).toEqual([5000, 12_000]);
+    expect(device.adapter.currentTimeMs()).toBe(12_000);
+
+    engine.dispose();
+  });
+});

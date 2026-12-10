@@ -185,6 +185,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const [playback, setPlayback] = useState<PlaybackState | null>(null);
   const [follow, setFollow] = useState(true);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
+  const [resyncTick, setResyncTick] = useState(0);
   const [segmentNotes, setSegmentNotes] = useState<Record<string, SegmentNotes>>(
     item.segmentNotes ?? {},
   );
@@ -231,6 +232,8 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const lastSaveAtRef = useRef(0);
   const wasPlayingRef = useRef(false);
   const initialSegmentAppliedRef = useRef(false);
+  /** 문장을 눌러 이동한 뒤, 재생 시계가 그 문장에 닿으면 다시 따라가기로 돌아가기 위한 표시. */
+  const resyncRef = useRef<{ segmentId: string; seekDone: boolean } | null>(null);
   const displayedIdRef = useRef<string | null>(null);
   const sheetExpressionRef = useRef<string | null>(null);
   const translationRequestRef = useRef(0);
@@ -319,6 +322,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     void engine.seekToSegment(segment);
   }, [engine, initialSegmentId, item.segments]);
 
+
   const isSheetOpen = Boolean(sheetExpression);
 
   useEffect(() => {
@@ -363,6 +367,20 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const displayedId = displayed?.id ?? null;
 
   displayedIdRef.current = displayedId;
+
+  const activeId = active?.id ?? null;
+  const clockPlaying = playback ? !playback.paused && playback.status === 'playing' : false;
+
+  /* 고른 문장으로 이동이 끝나면 재생 위치 따라가기로 돌아간다. */
+  useEffect(() => {
+    const pending = resyncRef.current;
+    if (!pending) return;
+    if (activeId === pending.segmentId || (pending.seekDone && clockPlaying)) {
+      resyncRef.current = null;
+      setSelectedSegmentId(null);
+      setFollow(true);
+    }
+  }, [activeId, clockPlaying, resyncTick]);
 
   /* 문장이 바뀌면 이전 문장의 번역·요청과 블러 잠깐 보기를 내린다. */
   useEffect(() => {
@@ -436,14 +454,31 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     setFile(nextFile);
   }
 
+  /**
+   * 문장을 누르면 그 위치로 이동한다. 이동하는 동안만 고른 문장을 붙잡아 두고,
+   * 재생 시계가 그 문장에 닿거나 이동을 마친 뒤 재생 중이면 다시 재생 위치를 따라간다.
+   */
   function selectSegment(segment: Segment) {
     setSelectedSegmentId(segment.id);
     setFollow(false);
-    void engine?.seekToSegment(segment);
+    if (!engine) return;
+
+    const pending = { segmentId: segment.id, seekDone: false };
+    resyncRef.current = pending;
+    void engine.seekToSegment(segment).finally(() => {
+      if (resyncRef.current !== pending) return;
+      pending.seekDone = true;
+      setResyncTick((value) => value + 1);
+    });
+  }
+
+  function cancelResync() {
+    resyncRef.current = null;
   }
 
   /** 목록만 현재 위치로 스크롤한다. 재생 시계는 건드리지 않는다. */
   function jumpToActive() {
+    cancelResync();
     setFollow(true);
     setSelectedSegmentId(null);
   }
@@ -974,6 +1009,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   function startRangeEditing(segmentId: string, opener: HTMLElement | null) {
     engine?.pause();
     rangeOpenerRef.current = opener;
+    cancelResync();
     rangeReturnRef.current = { selectedSegmentId, follow };
     setSelectedSegmentId(segmentId);
     setFollow(false);
@@ -1269,7 +1305,10 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
             onStartRange={startRangeEditing}
             onMoveHandle={moveRangeHandle}
             onStepHandle={stepRangeHandle}
-            onScrollAway={() => setFollow(false)}
+            onScrollAway={() => {
+              cancelResync();
+              setFollow(false);
+            }}
             onJumpToCurrent={jumpToActive}
           >
             {displayed ? (

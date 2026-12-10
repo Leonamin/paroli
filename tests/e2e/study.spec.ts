@@ -19,6 +19,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  */
 
 const SAMPLE_FIRST = 'The city wakes slowly in the morning light.';
+const SAMPLE_SECOND = 'I make coffee and listen to the rain.';
 const SAMPLE_THIRD = 'Every small pause helps me hear the words again.';
 const SAMPLE_VIDEO = path.join(process.cwd(), 'public', 'sample', 'intro.mp4');
 const SAMPLE_CAPTIONS = path.join(process.cwd(), 'tests', 'fixtures', 'sample.srt');
@@ -110,17 +111,49 @@ test.describe('학습 흐름', () => {
     await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_FIRST);
   });
 
-  test('자막 행을 고르면 그 문장으로 이동하고 현재 문장으로 돌아올 수 있다', async ({ page }) => {
+  test('자막 행을 고르면 그 문장으로 이동하고 이후 재생 위치를 계속 따라간다', async ({ page }) => {
     await openSample(page);
 
-    await page.getByTestId('segment-row').nth(2).click();
-    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_THIRD);
-    await expect.poll(() => videoTime(page), { timeout: 10_000 }).toBeGreaterThan(7.5);
+    await page.getByTestId('segment-row').nth(1).click();
+    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_SECOND);
+    await expect.poll(() => videoTime(page), { timeout: 10_000 }).toBeGreaterThan(3.5);
+    // 이동을 마치면 고른 문장에 묶어 두지 않는다.
+    await expect(page.getByTestId('current-sentence-jump')).toBeHidden();
 
+    await ensurePlaying(page);
+    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_THIRD, {
+      timeout: 15_000,
+    });
+  });
+
+  test('재생 중에 다른 자막 행을 눌러도 재생 위치와 강조 문장이 어긋나지 않는다', async ({ page }) => {
+    await openSample(page);
+    await ensurePlaying(page);
+    await expect.poll(() => videoTime(page), { timeout: 10_000 }).toBeGreaterThan(0.3);
+
+    await page.getByTestId('segment-row').nth(2).click();
+    await page.getByTestId('segment-row').nth(1).click();
+    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_SECOND);
+    const time = await videoTime(page);
+    expect(time).toBeGreaterThanOrEqual(3.9);
+    expect(time).toBeLessThan(8);
+  });
+
+  test('목록을 직접 스크롤하면 현재 문장으로 돌아오는 버튼이 보인다', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 600 });
+    await openSample(page);
+    // 화면이 처음 현재 문장으로 자동 스크롤하는 동안은 사용자 스크롤로 보지 않는다.
+    await page.waitForTimeout(1500);
+
+    await page.locator('.reader-scroll').evaluate((element) => {
+      element.scrollTop += 200;
+      element.dispatchEvent(new Event('scroll'));
+    });
     const jump = page.getByTestId('current-sentence-jump');
     await expect(jump).toBeVisible();
     await jump.click();
-    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_THIRD);
+    await expect(jump).toBeHidden();
+    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_FIRST);
   });
 
   test('번역을 표시하고 숨긴다', async ({ page }) => {

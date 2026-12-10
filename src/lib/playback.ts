@@ -212,6 +212,7 @@ export function createPlaybackEngine(
   let repeatRange: RepeatRange | null = null;
   let clipStopAtMs: number | null = null;
   let seekInFlight: Promise<void> | null = null;
+  let pendingSeekMs: number | null = null;
   let repeatCooldownUntil = 0;
   let disposed = false;
 
@@ -253,15 +254,23 @@ export function createPlaybackEngine(
   }
 
   function performSeek(timeMs: number): Promise<void> {
-    // 탐색이 끝나기 전에 또 요청하면 진행 중인 탐색을 그대로 돌려준다.
+    // 탐색이 끝나기 전에 또 요청하면 마지막 목표만 기억했다가 이어서 이동한다.
+    // 중간 목표는 건너뛰고, 모든 호출은 마지막 목표에 도착했을 때 함께 끝난다.
+    pendingSeekMs = timeMs;
     if (seekInFlight) return seekInFlight;
 
-    const target = clampSeek(timeMs, adapter.durationMs());
-    seekInFlight = adapter
-      .seek(target)
-      .finally(() => {
+    seekInFlight = (async () => {
+      try {
+        while (pendingSeekMs !== null && !disposed) {
+          const target = clampSeek(pendingSeekMs, adapter.durationMs());
+          pendingSeekMs = null;
+          await adapter.seek(target);
+        }
+      } finally {
+        pendingSeekMs = null;
         seekInFlight = null;
-      });
+      }
+    })();
 
     return seekInFlight;
   }
