@@ -157,7 +157,10 @@ export function requestUser(request: Request): User | null {
 }
 
 export function sessionCookie(token: string, expiresAt: number, request: Request): string {
-  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  // Tailscale serve 같은 프록시 뒤에서는 원래 주소가 x-forwarded-proto 로 온다.
+  const forwarded = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const https = forwarded ? forwarded === 'https' : new URL(request.url).protocol === 'https:';
+  const secure = https ? '; Secure' : '';
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Expires=${new Date(
     expiresAt,
   ).toUTCString()}${secure}`;
