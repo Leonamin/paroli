@@ -330,3 +330,53 @@ test.describe('학습 화면 배치', () => {
     await expect(page.getByTestId('player-poster')).toHaveAttribute('data-paused', 'true');
   });
 });
+
+test.describe('모바일 전체 화면', () => {
+  test('세로로 든 휴대폰에서는 영상을 돌려 가로로 화면 전체를 채우고, 다시 누르면 제자리로 돌아온다', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await page.getByTestId('start-sample').click();
+    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_FIRST);
+
+    const media = page.locator('.paroli-media');
+    const before = await media.boundingBox();
+    await page.getByTestId('player-fullscreen').click();
+    await expect(media).toHaveAttribute('data-expanded', 'true');
+    await expect(page.getByTestId('player-caption')).toBeVisible();
+
+    // 90도 돌린 상자는 화면 전체(390×844)를 덮는다.
+    await expect
+      .poll(async () => {
+        const box = await media.boundingBox();
+        return box ? [Math.round(box.width), Math.round(box.height)] : null;
+      })
+      .toEqual([390, 844]);
+    const transform = await media.evaluate((element) => getComputedStyle(element).transform);
+    expect(transform).not.toBe('none');
+
+    await page.getByTestId('player-fullscreen').click();
+    await expect(media).toHaveAttribute('data-expanded', 'false');
+    await expect(page.getByTestId('player-caption')).toHaveCount(0);
+    await expect
+      .poll(async () => Math.round((await media.boundingBox())?.width ?? 0))
+      .toBe(Math.round(before!.width));
+  });
+
+  test('가로로 든 휴대폰에서는 돌리지 않고 그대로 채운다', async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.goto('/');
+    await page.getByTestId('start-sample').click();
+    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_FIRST);
+
+    const media = page.locator('.paroli-media');
+    await page.getByTestId('player-fullscreen').click();
+    await expect(media).toHaveAttribute('data-expanded', 'true');
+    await expect
+      .poll(async () => {
+        const box = await media.boundingBox();
+        return box ? [Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)] : null;
+      })
+      .toEqual([0, 0, 844, 390]);
+    expect(await media.evaluate((element) => getComputedStyle(element).transform)).toBe('none');
+  });
+});

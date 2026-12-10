@@ -6,10 +6,14 @@
  * - 화면을 누르면 재생·일시정지. YouTube 는 첫 재생 전까지 누르기를 영상에 넘겨
  *   브라우저가 직접 누른 재생으로 인정하게 한다.
  * - 재생바에 자막 구간을 옅게 표시하고, 끌면 그 위치로 이동한다.
+ * - 전체 화면은 영상 상자를 화면 전체로 키우는 방식이다. 커지고 줄어드는 모습을
+ *   View Transition 으로 이어 붙이고, 세로로 든 휴대폰에서는 90도 돌려 가로로 보여 준다.
+ *   Android 는 그 뒤에 브라우저 전체 화면과 가로 고정을 함께 건다. iPhone 은 둘 다 막혀 있어 회전만 쓴다.
  * - 전체 화면에서는 현재 문장을 영상 위에 보여 준다.
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { Segment } from '@/lib/captions';
 
@@ -39,16 +43,54 @@ export interface PlayerControlsProps {
   onSeek: (timeMs: number) => void;
 }
 
-type FullscreenElement = HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+type FullscreenRoot = HTMLElement & {
+  webkitRequestFullscreen?: (options?: FullscreenOptions) => Promise<void> | void;
+};
 type FullscreenDocument = Document & {
   webkitFullscreenElement?: Element | null;
   webkitExitFullscreen?: () => Promise<void> | void;
+  startViewTransition?: (update: () => void) => { finished: Promise<void> };
 };
-type IosVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+type LockableOrientation = ScreenOrientation & {
+  lock?: (orientation: 'landscape') => Promise<void>;
+  unlock?: () => void;
+};
 
 function fullscreenElement(): Element | null {
   const doc = document as FullscreenDocument;
   return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+/** 브라우저 전체 화면(주소창 숨김)과 가로 고정. 지원하지 않는 기기에서는 조용히 넘어간다. */
+async function enterPageFullscreen() {
+  const root = document.documentElement as FullscreenRoot;
+  try {
+    if (root.requestFullscreen) await root.requestFullscreen({ navigationUI: 'hide' });
+    else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+    else return;
+    await (screen.orientation as LockableOrientation | undefined)?.lock?.('landscape');
+  } catch {
+    // iPhone, 데스크톱 등 가로 고정이 없는 곳. 화면 회전은 CSS 가 맡는다.
+  }
+}
+
+async function exitPageFullscreen() {
+  try {
+    (screen.orientation as LockableOrientation | undefined)?.unlock?.();
+  } catch {
+    // 고정한 적이 없으면 무시한다.
+  }
+  if (!fullscreenElement()) return;
+  const doc = document as FullscreenDocument;
+  try {
+    await (doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
+  } catch {
+    // 이미 끝났으면 무시한다.
+  }
+}
+
+function prefersReducedMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 export function PlayerControls({
@@ -70,7 +112,7 @@ export function PlayerControls({
 }: PlayerControlsProps) {
   const [dragMs, setDragMs] = useState<number | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
-  const [canFullscreen, setCanFullscreen] = useState(false);
+  const fullscreenRef = useRef(false);
   const [active, setActive] = useState(true);
   const [posterFailed, setPosterFailed] = useState(false);
   const hideTimerRef = useRef<number | null>(null);
@@ -98,44 +140,64 @@ export function PlayerControls({
     [],
   );
 
-  useEffect(() => {
-    const container = containerRef.current as FullscreenElement | null;
-    const video = container?.querySelector('video') as IosVideo | null;
-    setCanFullscreen(
-      Boolean(
-        container?.requestFullscreen ||
-          container?.webkitRequestFullscreen ||
-          video?.webkitEnterFullscreen,
-      ),
-    );
+  /** 영상 상자를 키우거나 줄인다. 가능하면 이전 위치에서 새 위치로 이어지게 움직인다. */
+  function setExpanded(next: boolean, animate: boolean) {
+    const container = containerRef.current;
+    if (!container || fullscreenRef.current === next) return Promise.resolve();
+    fullscreenRef.current = next;
 
-    const update = () => setFullscreen(fullscreenElement() === containerRef.current);
-    document.addEventListener('fullscreenchange', update);
-    document.addEventListener('webkitfullscreenchange', update);
-    return () => {
-      document.removeEventListener('fullscreenchange', update);
-      document.removeEventListener('webkitfullscreenchange', update);
+    const apply = () => {
+      container.dataset.expanded = next ? 'true' : 'false';
+      document.documentElement.toggleAttribute('data-media-expanded', next);
+      flushSync(() => setFullscreen(next));
     };
-  }, [containerRef]);
+
+    const doc = document as FullscreenDocument;
+    if (animate && doc.startViewTransition && !prefersReducedMotion()) {
+      return doc.startViewTransition(apply).finished.catch(() => undefined);
+    }
+    apply();
+    return Promise.resolve();
+  }
 
   async function toggleFullscreen() {
-    const container = containerRef.current as FullscreenElement | null;
-    if (!container) return;
-
-    if (fullscreenElement()) {
-      const doc = document as FullscreenDocument;
-      await (doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
+    if (fullscreenRef.current) {
+      // 화면 크기가 바뀌면 전환이 취소되므로 먼저 줄이고 나서 브라우저 전체 화면을 끝낸다.
+      await setExpanded(false, true);
+      await exitPageFullscreen();
       return;
     }
-
-    try {
-      if (container.requestFullscreen) await container.requestFullscreen();
-      else if (container.webkitRequestFullscreen) await container.webkitRequestFullscreen();
-      else (container.querySelector('video') as IosVideo | null)?.webkitEnterFullscreen?.();
-    } catch {
-      (container.querySelector('video') as IosVideo | null)?.webkitEnterFullscreen?.();
-    }
+    await setExpanded(true, true);
+    await enterPageFullscreen();
   }
+
+  useEffect(() => {
+    // Android 뒤로 가기·데스크톱 Esc 로 브라우저 전체 화면이 끝나면 영상도 줄인다.
+    const handleFullscreenChange = () => {
+      if (!fullscreenElement() && fullscreenRef.current) void setExpanded(false, false);
+    };
+    // 브라우저 전체 화면이 없는 iPhone 등에서는 Esc 로 끝낸다.
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && fullscreenRef.current && !fullscreenElement()) {
+        event.preventDefault();
+        void setExpanded(false, true);
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+      window.removeEventListener('keydown', handleKeyDown);
+      if (fullscreenRef.current) {
+        document.documentElement.removeAttribute('data-media-expanded');
+        void exitPageFullscreen();
+      }
+    };
+    // setExpanded 는 ref 만 읽으므로 한 번만 건다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const safeDuration = durationMs > 0 && Number.isFinite(durationMs) ? durationMs : 0;
   const shownMs = dragMs ?? timeMs;
@@ -270,25 +332,23 @@ export function PlayerControls({
 
         <span className="player-time player-time-total">{formatTimecode(safeDuration)}</span>
 
-        {canFullscreen ? (
-          <button
-            type="button"
-            className="player-button"
-            data-testid="player-fullscreen"
-            aria-label={fullscreen ? '전체 화면 끝내기' : '전체 화면'}
-            onClick={() => void toggleFullscreen()}
-          >
-            {fullscreen ? (
-              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
-              </svg>
-            )}
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="player-button"
+          data-testid="player-fullscreen"
+          aria-label={fullscreen ? '전체 화면 끝내기' : '전체 화면'}
+          onClick={() => void toggleFullscreen()}
+        >
+          {fullscreen ? (
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+            </svg>
+          )}
+        </button>
       </div>
     </div>
   );
