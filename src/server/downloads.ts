@@ -2,7 +2,7 @@
  * YouTube 영상 다운로드 큐 (docs/plans/paroli-server-sync.md).
  *
  * - 같은 영상은 계정과 관계없이 한 번만 받는다. 상태는 videos 테이블에 둔다.
- * - 한 번에 하나씩 yt-dlp 로 받는다. 720p 이하, H.264 + AAC 를 우선해 mp4 로 합친다.
+ * - 한 번에 하나씩 yt-dlp 로 받는다. 원본 언어 음성, 720p 이하, H.264 + AAC 를 우선해 mp4 로 합친다.
  *   iOS Safari 가 AV1·VP9 를 못 트는 경우가 있어서 코덱을 고른다.
  * - 서버가 다시 켜지면 끝나지 않은 작업을 다시 큐에 넣는다.
  */
@@ -193,7 +193,8 @@ function downloadOne(videoId: string): Promise<void> {
     '-f',
     'bv*+ba/b',
     '-S',
-    'res:720,vcodec:h264,acodec:m4a',
+    // lang: 원본 언어 음성을 먼저 고른다. 자동 더빙 음성으로 받지 않게 한다.
+    'lang,res:720,vcodec:h264,acodec:m4a',
     '--merge-output-format',
     'mp4',
     '--remux-video',

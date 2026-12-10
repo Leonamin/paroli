@@ -164,7 +164,24 @@ interface YouTubePlayer {
   getAvailablePlaybackRates?(): number[];
   /** 재생을 시작하지 않고 영상과 시작 지점만 준비한다. */
   cueVideoById(options: { videoId: string; startSeconds?: number }): void;
+  /** 자막 모듈 제어. 공식 문서에는 없지만 IFrame API 가 노출한다. 없을 수도 있어 선택으로 둔다. */
+  setOption?(module: string, option: string, value: unknown): void;
+  unloadModule?(module: string): void;
   destroy(): void;
+}
+
+/**
+ * YouTube 자막을 끈다. cc_load_policy: 0 이어도 브라우저 언어나 계정 설정에 따라
+ * 자동 번역 자막이 켜진 채 열리고, 탐색·재생 시작 때 다시 켜지기도 해서 그때마다 부른다.
+ */
+function hideYouTubeCaptions(player: YouTubePlayer): void {
+  try {
+    player.setOption?.('captions', 'track', {});
+    player.unloadModule?.('captions');
+    player.unloadModule?.('cc');
+  } catch {
+    /* 재생기가 아직 준비되지 않았으면 다음 상태 변화에서 다시 시도한다. */
+  }
 }
 
 interface YouTubePlayerEvent {
@@ -181,6 +198,7 @@ interface YouTubeApi {
       events?: {
         onReady?: () => void;
         onStateChange?: (event: YouTubePlayerEvent) => void;
+        onApiChange?: () => void;
         onError?: (event: YouTubePlayerEvent) => void;
       };
     },
@@ -452,7 +470,9 @@ export function MediaPlayer({
           videoId,
           host: 'https://www.youtube-nocookie.com',
           // 기본 컨트롤·키보드·전체 화면을 끄고 Paroli 컨트롤로만 조작한다.
+          // hl 을 영어로 두면 브라우저 언어에 맞춘 자동 더빙 대신 원본 음성으로 시작한다.
           playerVars: {
+            hl: 'en',
             playsinline: 1,
             rel: 0,
             controls: 0,
@@ -464,6 +484,7 @@ export function MediaPlayer({
           events: {
             onReady: () => {
               if (cancelled || !player) return;
+              hideYouTubeCaptions(player);
               // 이어보기는 재생을 시작하지 않는 cue 로 준비한다.
               if (startAtRef.current > 0) {
                 player.cueVideoById({ videoId, startSeconds: startAtRef.current / 1000 });
@@ -478,8 +499,13 @@ export function MediaPlayer({
               });
               callbacksRef.current.onAdapterChange?.(adapter);
             },
-            onStateChange: () => {
+            onStateChange: (event) => {
+              // 재생 시작·버퍼링 때 자막 모듈이 다시 올라오므로 그때마다 내린다.
+              if (player && (event.data === 1 || event.data === 3)) hideYouTubeCaptions(player);
               for (const listener of stateListeners) listener();
+            },
+            onApiChange: () => {
+              if (player) hideYouTubeCaptions(player);
             },
             onError: (event) => {
               callbacksRef.current.onError?.(youtubeErrorMessage(event.data));
