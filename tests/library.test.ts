@@ -3,14 +3,19 @@ import 'fake-indexeddb/auto';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  countDueReviews,
   createItem,
   deleteItem,
+  ensureSaved,
   getItem,
   listItems,
+  markSegmentPracticed,
+  reviewSavedExpression,
   setOffset,
   setProgress,
   toggleSaved,
 } from '@/lib/library';
+import { DAY_MS } from '@/lib/srs';
 
 /**
  * 보관 계약
@@ -216,5 +221,38 @@ describe('library', () => {
     const remaining = await dumpDatabase();
     expect(remaining).not.toContain(item.id);
     expect(remaining).not.toContain('listen to');
+  });
+
+  it('연습 완료 문장을 중복 없이 기록하고 ensureSaved 로 기존 저장을 유지한다', async () => {
+    const item = await createItem(sampleItem('intro.mp4'));
+
+    await markSegmentPracticed(item.id, 'seg-1');
+    await markSegmentPracticed(item.id, 'seg-1');
+    const firstEnsure = await ensureSaved(item.id, 'seg-1', 'Listen to');
+    const secondEnsure = await ensureSaved(item.id, 'seg-1', '  listen to ');
+
+    expect(firstEnsure).toEqual({ saved: true, alreadyExisted: false });
+    expect(secondEnsure).toEqual({ saved: true, alreadyExisted: true });
+
+    const loaded = await getItem(item.id);
+    expect(loaded?.practicedSegmentIds).toEqual(['seg-1']);
+    expect(loaded?.savedExpressions).toHaveLength(1);
+  });
+
+  it('복습 평가에 따라 다음 복습 예정과 오늘 복습 건수를 갱신한다', async () => {
+    const now = 1_700_000_000_000;
+    const item = await createItem(sampleItem('intro.mp4'));
+    await toggleSaved(item.id, 'seg-1', 'wakes');
+    await toggleSaved(item.id, 'seg-1', 'slowly');
+
+    expect(countDueReviews([((await getItem(item.id))!)], now)).toBe(2);
+
+    await reviewSavedExpression(item.id, 'seg-1', 'wakes', 'good', now);
+    const updated = (await getItem(item.id))!;
+
+    expect(countDueReviews([updated], now)).toBe(1);
+    expect(countDueReviews([updated], now + DAY_MS)).toBe(2);
+    const wakesEntry = updated.savedExpressions.find((entry) => entry.key === 'wakes');
+    expect(wakesEntry?.srsStage).toBe(1);
   });
 });

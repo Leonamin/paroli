@@ -1,21 +1,32 @@
 'use client';
 
 /**
- * 학습 화면. 영상 → 현재 문장/번역 → 자막 목록 → 하단 고정 컨트롤.
+ * 학습 화면. 상단 컴팩트 헤더 + 고정 영상 + 중앙 독립 스크롤 가사 + 하단 엄지 컨트롤 독.
  *
- * - 자막 행을 고르면 그 구간으로 이동하고 자동 따라가기를 잠시 멈춘다('현재 문장으로' 제공).
- * - 현재 문장의 단어를 누르거나 원문 일부를 선택하면 설명 시트가 열리고 영상은 멈춘다.
- * - 번역·설명은 사용자가 확인 버튼을 누른 뒤에만 AI 로 보낸다. 저장해 둔 결과는 바로 보여 준다.
- * - 재생 중 2초 간격, 명시적 일시정지 시 위치를 저장하고 복원 뒤에는 자동 재생하지 않는다.
+ * - 다른 문장을 탭하면 즉시 이동하고, 현재 문장의 단어를 누르면 스프링 바텀시트가 열린다.
+ * - AI 동의는 기기당 최초 1회만 확인받고 이후에는 원탭 즉시 조회한다. 직접 뜻 메모도 지원한다.
+ * - '문장 연습' 시트에서 단어 맞추기와 쉐도잉을 마친 문장은 학습 완료로 기록하고 핵심 표현 담기를 제안한다.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
+import { BottomSheet } from '@/components/bottom-sheet';
 import { MediaPlayer } from '@/components/media-player';
-import { Alert, Button, Timecode, formatTimecode } from '@/components/ui';
+import { PracticeSheet } from '@/components/practice-sheet';
+import {
+  StudyReader,
+  type CaptionViewMode,
+  type RangeHandle,
+  type RangeUnit,
+  type VocabularyMode,
+} from '@/components/study-reader';
+import { Alert, Button, NavLink } from '@/components/ui';
+import { grantAiConsent, hasAiConsent } from '@/lib/ai-consent';
 import type { Segment } from '@/lib/captions';
 import {
+  ensureSaved,
   getItem,
+  markSegmentPracticed,
   matchesFileIdentity,
   setMeaning as saveMeaning,
   setOffset,
@@ -39,6 +50,13 @@ import {
   sampleExpression,
   sampleTranslation,
 } from '@/lib/sample';
+import { tokenizeWithOffsets } from '@/lib/srs';
+import {
+  buildReadingBlocks,
+  expandSelectionToParagraphs,
+  selectionToWindow,
+} from '@/lib/study-range';
+import { classifyWord, type VocabularyBand } from '@/lib/study-vocabulary';
 
 /**
  * 방금 고른 로컬 파일을 이 탭 안에서만 기억한다.
@@ -56,7 +74,27 @@ export function recallLocalFile(itemId: string): File | null {
 
 const PROGRESS_INTERVAL_MS = 2000;
 
+const BAND_LABEL: Record<VocabularyBand, string> = {
+  basic: '기초 어휘',
+  intermediate: '중급 어휘',
+  advanced: '고급 어휘',
+};
+
 type SaveState = 'idle' | 'saving' | 'saved' | 'removed' | 'error';
+
+interface RangeDraft {
+  firstId: string;
+  lastId: string;
+  unit: RangeUnit;
+  /** 문장 모드에서 마지막으로 고른 경계. 문단 모드를 껐다 켜도 되돌아온다. */
+  sentenceFirstId: string;
+  sentenceLastId: string;
+}
+
+interface ConfirmedRange {
+  firstId: string;
+  lastId: string;
+}
 
 function normalizeExpression(expression: string): string {
   return expression.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -113,7 +151,7 @@ function ConsentPrompt({
     >
       <p>
         {description} 현재 문장과 고른 표현만 AI 로 보냅니다. 영상 주소·전체 자막은 보내지
-        않습니다.
+        않습니다. 한 번 허용하면 이후에는 바로 조회합니다.
       </p>
       <div className="button-row">
         <Button
@@ -150,6 +188,12 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const [segmentNotes, setSegmentNotes] = useState<Record<string, SegmentNotes>>(
     item.segmentNotes ?? {},
   );
+  const [practicedSegmentIds, setPracticedSegmentIds] = useState<string[]>(
+    item.practicedSegmentIds ?? [],
+  );
+  const [captionMode, setCaptionMode] = useState<CaptionViewMode>('en');
+  const [peekedId, setPeekedId] = useState<string | null>(null);
+
   const [translationVisible, setTranslationVisible] = useState(false);
   const [translation, setTranslation] = useState<string | null>(null);
   const [translationConfirm, setTranslationConfirm] = useState(false);
@@ -157,17 +201,33 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const [aiError, setAiError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
   const [sheetExpression, setSheetExpression] = useState<string | null>(null);
   const [sheetMeaning, setSheetMeaning] = useState<string | null>(null);
   const [sheetConfirm, setSheetConfirm] = useState(false);
   const [sheetLoading, setSheetLoading] = useState(false);
+  const [selectedTokenSpan, setSelectedTokenSpan] = useState<{ start: number; end: number } | null>(
+    null,
+  );
+  const [memoDraft, setMemoDraft] = useState('');
+  const [memoSavedNotice, setMemoSavedNotice] = useState(false);
+
+  const [practiceSegment, setPracticeSegment] = useState<Segment | null>(null);
+
   const [savedExpressions, setSavedExpressions] = useState(item.savedExpressions);
   const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [vocabularyMode, setVocabularyMode] = useState<VocabularyMode>('core');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [rangeMoreOpen, setRangeMoreOpen] = useState(false);
+  const [rangeDraft, setRangeDraft] = useState<RangeDraft | null>(null);
+  const [confirmedRange, setConfirmedRange] = useState<ConfirmedRange | null>(null);
 
   const offsetRef = useRef(item.offsetMs);
+  const normalRateRef = useRef(1);
   const sheetRef = useRef<HTMLElement | null>(null);
-  const sentenceRef = useRef<HTMLParagraphElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const rangeOpenerRef = useRef<HTMLElement | null>(null);
+  const rangeReturnRef = useRef<{ selectedSegmentId: string | null; follow: boolean } | null>(null);
   const lastSaveAtRef = useRef(0);
   const wasPlayingRef = useRef(false);
   const initialSegmentAppliedRef = useRef(false);
@@ -247,7 +307,6 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   /* 저장 목록에서 넘어온 구간 링크를 한 번만 적용한다. */
   useEffect(() => {
     if (!engine || initialSegmentAppliedRef.current) return;
-    // URL 을 아직 읽지 않았으면 기다린다. 링크가 없으면 이어보기로 둔다.
     if (!initialSegmentId) return;
 
     initialSegmentAppliedRef.current = true;
@@ -260,22 +319,29 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     void engine.seekToSegment(segment);
   }, [engine, initialSegmentId, item.segments]);
 
-  /* 시트가 열리면 초점을 옮기고, 닫히면 원래 버튼으로 돌려준다. */
+  const isSheetOpen = Boolean(sheetExpression);
+
   useEffect(() => {
     sheetExpressionRef.current = sheetExpression;
     if (!sheetExpression) sheetRequestRef.current += 1;
+  }, [sheetExpression]);
 
-    if (!sheetExpression) return;
+  /* 시트가 열리면 저장 버튼으로 초점을 옮기고, 닫히면 원래 버튼으로 돌려준다. */
+  useEffect(() => {
+    if (!isSheetOpen) return;
 
-    const saveButton = sheetRef.current?.querySelector<HTMLElement>(
-      '[data-testid="save-expression"]',
-    );
-    saveButton?.focus();
+    const frame = window.requestAnimationFrame(() => {
+      const saveButton = sheetRef.current?.querySelector<HTMLElement>(
+        '[data-testid="save-expression"]',
+      );
+      saveButton?.focus();
+    });
 
     return () => {
+      window.cancelAnimationFrame(frame);
       openerRef.current?.focus();
     };
-  }, [sheetExpression]);
+  }, [isSheetOpen]);
 
   const offsetMs = playback?.offsetMs ?? item.offsetMs;
   const timeMs = playback?.timeMs ?? item.progressMs;
@@ -298,14 +364,47 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
 
   displayedIdRef.current = displayedId;
 
-  /* 문장이 바뀌면 이전 문장의 번역·요청은 화면에서 내린다. 늦게 온 응답도 버린다. */
+  /* 문장이 바뀌면 이전 문장의 번역·요청과 블러 잠깐 보기를 내린다. */
   useEffect(() => {
     translationRequestRef.current += 1;
     setTranslationVisible(false);
     setTranslation(null);
     setTranslationConfirm(false);
     setTranslationLoading(false);
+    setPeekedId(null);
   }, [displayedId]);
+
+  const practicedSet = useMemo(() => new Set(practicedSegmentIds), [practicedSegmentIds]);
+
+  const translationsMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    item.segments.forEach((segment, index) => {
+      const savedKo = segmentNotes[segment.id]?.textKo;
+      if (savedKo) {
+        map[segment.id] = savedKo;
+        return;
+      }
+      if (item.captionSource.kind === 'sample') {
+        const ko = sampleTranslation(index);
+        if (ko) map[segment.id] = ko;
+      }
+    });
+    return map;
+  }, [item.segments, item.captionSource.kind, segmentNotes]);
+
+  const displayedTokens = useMemo(
+    () => (displayed ? tokenizeWithOffsets(displayed.text) : []),
+    [displayed],
+  );
+
+  const savedKeysForDisplayed = useMemo(() => {
+    const keys = new Set<string>();
+    if (!displayed) return keys;
+    for (const entry of savedExpressions) {
+      if (entry.segmentId === displayed.id) keys.add(entry.key);
+    }
+    return keys;
+  }, [displayed, savedExpressions]);
 
   const repeatId = playback?.repeatSegmentId ?? null;
   const isRepeating = repeatId !== null && repeatId === displayed?.id;
@@ -343,10 +442,10 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     void engine?.seekToSegment(segment);
   }
 
+  /** 목록만 현재 위치로 스크롤한다. 재생 시계는 건드리지 않는다. */
   function jumpToActive() {
     setFollow(true);
     setSelectedSegmentId(null);
-    if (active) void engine?.seekToSegment(active);
   }
 
   function stepSegment(direction: -1 | 1) {
@@ -385,8 +484,28 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     }
   }
 
+  async function playPracticeClip(segment: Segment, rateOverride?: number) {
+    if (!engine) return;
+    if (typeof rateOverride === 'number' && Math.abs(rateOverride - rate) > 0.01) {
+      engine.setRate(rateOverride);
+    }
+    try {
+      await engine.playClip({ startMs: segment.startMs, endMs: segment.endMs });
+      setNotice(null);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '구간을 재생하지 못했습니다.');
+    }
+  }
+
   async function toggleRepeat() {
     if (!engine || !displayed) return;
+
+    if (playback?.repeatRange) {
+      engine.disableRepeat();
+      setConfirmedRange(null);
+      setNotice('반복을 해제했습니다.');
+      return;
+    }
 
     if (isRepeating) {
       engine.disableRepeat();
@@ -412,6 +531,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
 
   function changeRate(nextRate: number) {
     if (!engine) return;
+    normalRateRef.current = nextRate;
     if (!engine.setRate(nextRate)) {
       setNotice('이 영상에서 지원하지 않는 배속입니다.');
     }
@@ -421,30 +541,85 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     setSegmentNotes(nextNotes);
   }
 
-  function openSheet(expression: string, opener: HTMLElement | null) {
-    if (!displayed) return;
-
-    const segmentId = displayed.id;
-    const stored = storedMeaning(segmentNotes, segmentId, expression);
-
-    openerRef.current = opener;
+  function loadExpressionIntoSheet(expression: string, segment: Segment) {
+    const stored = storedMeaning(segmentNotes, segment.id, expression);
     sheetExpressionRef.current = expression;
     setSheetExpression(expression);
     setSheetMeaning(stored);
+    setMemoDraft(stored ?? '');
+    setMemoSavedNotice(false);
     setSheetConfirm(false);
     setSheetLoading(false);
     setAiError(null);
     setSaveState('idle');
-    engine?.pause();
 
     if (stored) return;
 
     if (item.captionSource.kind === 'sample') {
-      setSheetMeaning(sampleMeaning(expression));
+      const sample = sampleMeaning(expression);
+      setSheetMeaning(sample);
+      setMemoDraft(sample ?? '');
+      return;
+    }
+
+    if (hasAiConsent()) {
+      void requestMeaning(expression, segment.text, segment.id);
       return;
     }
 
     setSheetConfirm(true);
+  }
+
+  function openSheet(expression: string, opener: HTMLElement | null, tokenIndex?: number) {
+    if (!displayed) return;
+
+    openerRef.current = opener;
+    engine?.pause();
+
+    if (typeof tokenIndex === 'number' && displayedTokens[tokenIndex]) {
+      setSelectedTokenSpan({ start: tokenIndex, end: tokenIndex });
+    } else {
+      setSelectedTokenSpan(null);
+    }
+
+    loadExpressionIntoSheet(expression, displayed);
+  }
+
+  function adjustTokenSpan(tokenIndex: number) {
+    if (!displayed || !displayedTokens[tokenIndex]) return;
+
+    let nextStart = tokenIndex;
+    let nextEnd = tokenIndex;
+
+    if (selectedTokenSpan) {
+      const { start, end } = selectedTokenSpan;
+      if (tokenIndex < start) {
+        nextStart = tokenIndex;
+        nextEnd = end;
+      } else if (tokenIndex > end) {
+        nextStart = start;
+        nextEnd = tokenIndex;
+      } else if (start === end && tokenIndex === start) {
+        nextStart = start;
+        nextEnd = end;
+      } else if (tokenIndex === start) {
+        nextStart = start + 1;
+        nextEnd = end;
+      } else if (tokenIndex === end) {
+        nextStart = start;
+        nextEnd = end - 1;
+      } else {
+        nextStart = tokenIndex;
+        nextEnd = tokenIndex;
+      }
+    }
+
+    const startOffset = displayedTokens[nextStart]?.start ?? 0;
+    const endOffset = displayedTokens[nextEnd]?.end ?? displayed.text.length;
+    const nextExpression = displayed.text.slice(startOffset, endOffset);
+
+    setSelectedTokenSpan({ start: nextStart, end: nextEnd });
+    loadExpressionIntoSheet(nextExpression, displayed);
   }
 
   function closeSheet() {
@@ -452,6 +627,9 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     sheetExpressionRef.current = null;
     setSheetExpression(null);
     setSheetMeaning(null);
+    setSelectedTokenSpan(null);
+    setMemoDraft('');
+    setMemoSavedNotice(false);
     setSheetConfirm(false);
     setSheetLoading(false);
     setSaveState('idle');
@@ -478,7 +656,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
         setSheetLoading(false);
         setAiError(
-          payload?.error ?? '표현 설명을 받지 못했습니다. AI 기능이 설정되어 있지 않습니다.',
+          payload?.error ?? '표현 설명을 받지 못했습니다. 아래에 직접 뜻을 적어 둘 수 있습니다.',
         );
         return;
       }
@@ -498,12 +676,13 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
       if (!stillCurrent) return;
 
       setSheetMeaning(payload.meaningKo);
+      setMemoDraft(payload.meaningKo);
       setSheetLoading(false);
       setAiError(null);
     } catch {
       if (sheetRequestRef.current !== requestId) return;
       setSheetLoading(false);
-      setAiError('표현 설명을 받지 못했습니다. 네트워크를 확인해 주세요.');
+      setAiError('표현 설명을 받지 못했습니다. 네트워크를 확인하거나 직접 메모해 주세요.');
     }
   }
 
@@ -582,12 +761,18 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
       return;
     }
 
+    if (hasAiConsent()) {
+      void requestTranslation(displayed.text, displayed.id);
+      return;
+    }
+
     setTranslationConfirm(true);
   }
 
   function confirmTranslation() {
     if (!displayed) return;
 
+    grantAiConsent();
     setTranslationConfirm(false);
     void requestTranslation(displayed.text, displayed.id);
   }
@@ -595,18 +780,32 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   function confirmMeaning() {
     if (!displayed || !sheetExpression) return;
 
+    grantAiConsent();
     setSheetConfirm(false);
     void requestMeaning(sheetExpression, displayed.text, displayed.id);
   }
 
-  function handleSentenceSelection() {
-    const selection = window.getSelection();
-    const text = selection?.toString().trim() ?? '';
-
+  function handleSentenceSelection(text: string, opener: HTMLElement) {
     if (!text || text.length > 80 || !text.includes(' ')) return;
 
-    openSheet(text, sentenceRef.current);
-    selection?.removeAllRanges();
+    openSheet(text, opener);
+  }
+
+  async function persistSampleNotesIfNeeded(segment: Segment, expression: string) {
+    if (item.captionSource.kind !== 'sample') return;
+
+    const segIndex = item.segments.findIndex((candidate) => candidate.id === segment.id);
+    const ko = segIndex >= 0 ? sampleTranslation(segIndex) : null;
+    if (ko && !segmentNotes[segment.id]?.textKo) {
+      const updated = await saveTranslation(item.id, segment.id, ko);
+      applyNotes(updated.segmentNotes ?? {});
+    }
+
+    const meaning = sampleMeaning(expression);
+    if (meaning && !storedMeaning(segmentNotes, segment.id, expression)) {
+      const updated = await saveMeaning(item.id, segment.id, expression, meaning);
+      applyNotes(updated.segmentNotes ?? {});
+    }
   }
 
   async function handleSaveExpression() {
@@ -617,6 +816,9 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
 
     try {
       const result = await toggleSaved(item.id, displayed.id, sheetExpression);
+      if (result.saved) {
+        await persistSampleNotesIfNeeded(displayed, sheetExpression);
+      }
       const refreshed = await getItem(item.id);
 
       setSavedExpressions(refreshed?.savedExpressions ?? []);
@@ -628,6 +830,87 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     }
   }
 
+  async function handleSaveCustomMemo(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!displayed || !sheetExpression) return;
+
+    const trimmed = memoDraft.trim();
+    if (!trimmed) return;
+
+    try {
+      const updated = await saveMeaning(item.id, displayed.id, sheetExpression, trimmed);
+      applyNotes(updated.segmentNotes ?? {});
+      setSheetMeaning(trimmed);
+      setSheetConfirm(false);
+      setAiError(null);
+      setMemoSavedNotice(true);
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : '메모를 저장하지 못했습니다.');
+    }
+  }
+
+  function openPractice(segment: Segment) {
+    engine?.pause();
+    normalRateRef.current = rate;
+    setPracticeSegment(segment);
+  }
+
+  function closePractice() {
+    setPracticeSegment(null);
+    if (engine && Math.abs(normalRateRef.current - rate) > 0.01) {
+      engine.setRate(normalRateRef.current);
+    }
+  }
+
+  async function handleCompletePractice(segmentId: string) {
+    try {
+      const updated = await markSegmentPracticed(item.id, segmentId);
+      setPracticedSegmentIds(updated.practicedSegmentIds ?? []);
+    } catch {
+      // 일시적인 저장 오류가 나도 연습 화면은 유지한다.
+    }
+  }
+
+  async function handleQuickSaveFromPractice(expression: string) {
+    if (!practiceSegment) return;
+
+    await ensureSaved(item.id, practiceSegment.id, expression);
+    await persistSampleNotesIfNeeded(practiceSegment, expression);
+
+    if (
+      item.captionSource.kind !== 'sample' &&
+      hasAiConsent() &&
+      !storedMeaning(segmentNotes, practiceSegment.id, expression)
+    ) {
+      try {
+        const response = await fetch('/api/explain', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'context',
+            text: practiceSegment.text,
+            expression,
+          }),
+        });
+        if (response.ok) {
+          const payload = (await response.json().catch(() => null)) as { meaningKo?: string } | null;
+          if (payload?.meaningKo) {
+            await saveMeaning(item.id, practiceSegment.id, expression, payload.meaningKo);
+          }
+        }
+      } catch {
+        // AI 부가 설명이 실패해도 표현 저장 자체는 완료한다.
+      }
+    }
+
+    const refreshed = await getItem(item.id);
+    if (refreshed) {
+      setSavedExpressions(refreshed.savedExpressions);
+      applyNotes(refreshed.segmentNotes ?? {});
+    }
+  }
+
+  const sheetBand = sheetExpression ? classifyWord(sheetExpression) : null;
   const normalizedSheetExpression = sheetExpression ? normalizeExpression(sheetExpression) : '';
   const isSaved = Boolean(
     displayed &&
@@ -640,8 +923,297 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const showReselect =
     item.captionSource.kind !== 'sample' && item.media.kind === 'local' && !file;
 
+  const readingBlocks = useMemo(() => buildReadingBlocks(item.segments), [item.segments]);
+  const activeRepeatIds = playback?.repeatRange ? confirmedRange : null;
+  const rangePreview = useMemo(() => {
+    if (!rangeDraft) return null;
+
+    const firstIndex = item.segments.findIndex((segment) => segment.id === rangeDraft.firstId);
+    const lastIndex = item.segments.findIndex((segment) => segment.id === rangeDraft.lastId);
+    if (firstIndex === -1 || lastIndex === -1 || firstIndex > lastIndex) return null;
+
+    let paragraphCount = 0;
+    if (rangeDraft.unit === 'paragraph') {
+      const firstBlock = readingBlocks.findIndex((block) =>
+        block.segmentIds.includes(rangeDraft.firstId),
+      );
+      const lastBlock = readingBlocks.findIndex((block) =>
+        block.segmentIds.includes(rangeDraft.lastId),
+      );
+      paragraphCount = Math.max(1, lastBlock - firstBlock + 1);
+    }
+
+    return {
+      firstIndex,
+      lastIndex,
+      count: lastIndex - firstIndex + 1,
+      paragraphCount,
+    };
+  }, [item.segments, rangeDraft, readingBlocks]);
+
+  /* 반복이 풀리면 확인해 둔 범위 표시도 함께 지운다. */
+  useEffect(() => {
+    if (playback && !playback.repeatRange) setConfirmedRange(null);
+  }, [playback]);
+
+  /* 편집 중 Escape 는 취소와 같은 동작이다. */
+  useEffect(() => {
+    if (!rangeDraft) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+
+      event.preventDefault();
+      cancelRangeEditing();
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [rangeDraft]);
+
+  function startRangeEditing(segmentId: string, opener: HTMLElement | null) {
+    engine?.pause();
+    rangeOpenerRef.current = opener;
+    rangeReturnRef.current = { selectedSegmentId, follow };
+    setSelectedSegmentId(segmentId);
+    setFollow(false);
+    setNotice(null);
+    setSettingsOpen(false);
+    setRangeMoreOpen(false);
+    setRangeDraft({
+      firstId: segmentId,
+      lastId: segmentId,
+      unit: 'sentence',
+      sentenceFirstId: segmentId,
+      sentenceLastId: segmentId,
+    });
+  }
+
+  function changeRangeUnit(unit: RangeUnit) {
+    if (!rangeDraft || rangeDraft.unit === unit) return;
+
+    if (unit === 'paragraph') {
+      const expanded = expandSelectionToParagraphs(item.segments, rangeDraft);
+      if (expanded) {
+        setRangeDraft({ ...rangeDraft, ...expanded, unit });
+        return;
+      }
+
+      setRangeDraft({ ...rangeDraft, unit });
+      return;
+    }
+
+    setRangeDraft({
+      ...rangeDraft,
+      unit,
+      firstId: rangeDraft.sentenceFirstId,
+      lastId: rangeDraft.sentenceLastId,
+    });
+  }
+
+  function moveRangeHandle(handle: RangeHandle, segmentId: string) {
+    if (!rangeDraft) return;
+
+    const targetIndex = item.segments.findIndex((segment) => segment.id === segmentId);
+    if (targetIndex === -1) return;
+
+    const firstIndex = item.segments.findIndex((segment) => segment.id === rangeDraft.firstId);
+    const lastIndex = item.segments.findIndex((segment) => segment.id === rangeDraft.lastId);
+    if (firstIndex === -1 || lastIndex === -1) return;
+
+    let nextFirst = firstIndex;
+    let nextLast = lastIndex;
+
+    if (rangeDraft.unit === 'paragraph') {
+      const firstBlock = readingBlocks.findIndex((block) => block.segmentIds.includes(rangeDraft.firstId));
+      const lastBlock = readingBlocks.findIndex((block) => block.segmentIds.includes(rangeDraft.lastId));
+      const targetBlock = readingBlocks.findIndex((block) => block.segmentIds.includes(segmentId));
+      if (firstBlock === -1 || lastBlock === -1 || targetBlock === -1) return;
+
+      if (handle === 'start') {
+        const block = Math.min(targetBlock, lastBlock);
+        nextFirst = item.segments.findIndex(
+          (segment) => segment.id === readingBlocks[block].startId,
+        );
+      } else {
+        const block = Math.max(targetBlock, firstBlock);
+        nextLast = item.segments.findIndex(
+          (segment) => segment.id === readingBlocks[block].endId,
+        );
+      }
+    } else if (handle === 'start') {
+      nextFirst = Math.min(targetIndex, lastIndex);
+    } else {
+      nextLast = Math.max(targetIndex, firstIndex);
+    }
+
+    if (nextFirst === firstIndex && nextLast === lastIndex) return;
+
+    setRangeDraft({
+      ...rangeDraft,
+      firstId: item.segments[nextFirst].id,
+      lastId: item.segments[nextLast].id,
+      ...(rangeDraft.unit === 'sentence'
+        ? {
+            sentenceFirstId: item.segments[nextFirst].id,
+            sentenceLastId: item.segments[nextLast].id,
+          }
+        : null),
+    });
+  }
+
+  function stepRangeHandle(handle: RangeHandle, direction: -1 | 1) {
+    if (!rangeDraft) return;
+
+    const firstIndex = item.segments.findIndex((segment) => segment.id === rangeDraft.firstId);
+    const lastIndex = item.segments.findIndex((segment) => segment.id === rangeDraft.lastId);
+    if (firstIndex === -1 || lastIndex === -1) return;
+
+    if (rangeDraft.unit === 'paragraph') {
+      const firstBlock = readingBlocks.findIndex((block) => block.segmentIds.includes(rangeDraft.firstId));
+      const lastBlock = readingBlocks.findIndex((block) => block.segmentIds.includes(rangeDraft.lastId));
+      if (firstBlock === -1 || lastBlock === -1) return;
+
+      if (handle === 'start') {
+        const block = Math.max(0, Math.min(lastBlock, firstBlock + direction));
+        const nextFirst = item.segments.findIndex(
+          (segment) => segment.id === readingBlocks[block].startId,
+        );
+        if (nextFirst === firstIndex) return;
+        setRangeDraft({ ...rangeDraft, firstId: item.segments[nextFirst].id });
+        return;
+      }
+
+      const block = Math.min(readingBlocks.length - 1, Math.max(firstBlock, lastBlock + direction));
+      const nextLast = item.segments.findIndex(
+        (segment) => segment.id === readingBlocks[block].endId,
+      );
+      if (nextLast === lastIndex) return;
+      setRangeDraft({ ...rangeDraft, lastId: item.segments[nextLast].id });
+      return;
+    }
+
+    if (handle === 'start') {
+      const nextFirst = Math.max(0, Math.min(lastIndex, firstIndex + direction));
+      if (nextFirst === firstIndex) return;
+      setRangeDraft({
+        ...rangeDraft,
+        firstId: item.segments[nextFirst].id,
+        sentenceFirstId: item.segments[nextFirst].id,
+      });
+      return;
+    }
+
+    const nextLast = Math.min(
+      item.segments.length - 1,
+      Math.max(firstIndex, lastIndex + direction),
+    );
+    if (nextLast === lastIndex) return;
+    setRangeDraft({
+      ...rangeDraft,
+      lastId: item.segments[nextLast].id,
+      sentenceLastId: item.segments[nextLast].id,
+    });
+  }
+
+  function cancelRangeEditing() {
+    engine?.pause();
+    setRangeDraft(null);
+
+    const previous = rangeReturnRef.current;
+    rangeReturnRef.current = null;
+    if (previous) {
+      setSelectedSegmentId(previous.selectedSegmentId);
+      setFollow(previous.follow);
+    }
+
+    const opener = rangeOpenerRef.current;
+    rangeOpenerRef.current = null;
+    window.requestAnimationFrame(() => opener?.focus?.());
+  }
+
+  async function confirmRangeEditing() {
+    if (!engine || !rangeDraft) return;
+
+    const selectionWindow = selectionToWindow(item.segments, rangeDraft);
+    if (!selectionWindow) {
+      setNotice('반복할 구간을 확인하지 못했습니다. 범위를 다시 골라 주세요.');
+      return;
+    }
+
+    const id = `range-${rangeDraft.firstId}-${rangeDraft.lastId}`;
+    setNotice(null);
+
+    try {
+      await engine.enableRangeRepeat({ id, ...selectionWindow });
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '구간 반복을 시작하지 못했습니다.');
+      return;
+    } finally {
+      if (engine.getRepeatRange()?.id === id) {
+        setConfirmedRange({ firstId: rangeDraft.firstId, lastId: rangeDraft.lastId });
+        setRangeDraft(null);
+        rangeReturnRef.current = null;
+      }
+    }
+
+    window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>('[data-testid="repeat-toggle"]')?.focus();
+    });
+  }
+
+  const practiceTranslation = practiceSegment
+    ? (translationsMap[practiceSegment.id] ?? null)
+    : null;
+
   return (
-    <div className="study">
+    <div className="study" data-range-editing={rangeDraft ? 'true' : 'false'}>
+      <header className="watch-topbar">
+        <NavLink className="watch-back-link" href="/">
+          <span aria-hidden="true">‹</span>
+          <span>홈</span>
+        </NavLink>
+        <span className="watch-title">{item.title}</span>
+        <div className="watch-topbar-right">
+          <span
+            className="watch-progress-pill"
+            data-testid="watch-progress"
+            aria-label={`학습한 문장 ${practicedSet.size} / ${item.segments.length}`}
+          >
+            {practicedSet.size}/{item.segments.length}
+          </span>
+          <div className="caption-mode-pills" role="group" aria-label="자막 보기 모드">
+            <button
+              type="button"
+              data-testid="caption-mode-view-en"
+              className={`caption-mode-pill${captionMode === 'en' ? ' is-active' : ''}`}
+              aria-pressed={captionMode === 'en'}
+              onClick={() => setCaptionMode('en')}
+            >
+              영어
+            </button>
+            <button
+              type="button"
+              data-testid="caption-mode-view-blind"
+              className={`caption-mode-pill${captionMode === 'blind' ? ' is-active' : ''}`}
+              aria-pressed={captionMode === 'blind'}
+              onClick={() => setCaptionMode('blind')}
+            >
+              블러
+            </button>
+            <button
+              type="button"
+              data-testid="caption-mode-view-bilingual"
+              className={`caption-mode-pill${captionMode === 'bilingual' ? ' is-active' : ''}`}
+              aria-pressed={captionMode === 'bilingual'}
+              onClick={() => setCaptionMode('bilingual')}
+            >
+              한영
+            </button>
+          </div>
+        </div>
+      </header>
+
       <div className="study-main">
         <div className="study-stage">
           {mediaError ? <Alert>{mediaError}</Alert> : null}
@@ -672,235 +1244,492 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
             onAdapterChange={handleAdapterChange}
             onError={setMediaError}
           />
+        </div>
 
-          {displayed ? (
-            <section className="current" aria-label="현재 문장">
-              <div className="current-meta">
-                <span className="segment-number">
-                  {String(displayedIndex + 1).padStart(2, '0')}
-                </span>
-                <Timecode ms={displayed.startMs} />
-                {!follow ? (
-                  <Button
-                    data-testid="current-sentence-jump"
-                    variant="ghost"
-                    onClick={jumpToActive}
-                  >
-                    현재 문장으로
-                  </Button>
+        {item.segments.length > 0 ? (
+          <StudyReader
+            segments={item.segments}
+            displayedId={displayed?.id ?? null}
+            follow={follow}
+            vocabulary={vocabularyMode}
+            captionMode={captionMode}
+            peekedId={peekedId}
+            practicedIds={practicedSet}
+            translations={translationsMap}
+            translationVisible={translationVisible}
+            selectedTokenSpan={selectedTokenSpan}
+            range={rangeDraft}
+            repeatRange={activeRepeatIds}
+            onSelectSegment={selectSegment}
+            onOpenWord={openSheet}
+            onSelectText={handleSentenceSelection}
+            onTogglePeek={(segmentId) =>
+              setPeekedId((prev) => (prev === segmentId ? null : segmentId))
+            }
+            onStartRange={startRangeEditing}
+            onMoveHandle={moveRangeHandle}
+            onStepHandle={stepRangeHandle}
+            onScrollAway={() => setFollow(false)}
+            onJumpToCurrent={jumpToActive}
+          >
+            {displayed ? (
+              <>
+                {translationConfirm ? (
+                  <ConsentPrompt
+                    scope="translation"
+                    description="이 문장의 한국어 번역을 받을까요?"
+                    onConfirm={confirmTranslation}
+                    onCancel={() => setTranslationConfirm(false)}
+                  />
                 ) : null}
+
+                {translationLoading ? <p className="muted">번역을 받는 중…</p> : null}
+
+                {translationVisible && translation ? (
+                  <p className="translation" data-testid="translation">
+                    {translation}
+                  </p>
+                ) : null}
+
+                {aiError && !sheetExpression ? <Alert testId="explain-error">{aiError}</Alert> : null}
+
+                <div className="reader-actions">
+                  <Button
+                    data-testid="open-practice"
+                    className="button-practice"
+                    onClick={() => openPractice(displayed)}
+                    disabled={Boolean(rangeDraft)}
+                  >
+                    문장 연습
+                  </Button>
+                  <Button
+                    data-testid="translation-toggle"
+                    aria-pressed={translationVisible}
+                    onClick={toggleTranslation}
+                    disabled={translationLoading || Boolean(rangeDraft)}
+                  >
+                    {translationVisible ? '번역 숨기기' : '번역 보기'}
+                  </Button>
+                  <Button
+                    onClick={replayCurrent}
+                    disabled={!engine || Boolean(rangeDraft)}
+                  >
+                    다시 듣기
+                  </Button>
+                  <Button
+                    data-testid="range-select"
+                    aria-pressed={Boolean(rangeDraft)}
+                    onClick={(event) => startRangeEditing(displayed.id, event.currentTarget)}
+                    disabled={!engine || Boolean(rangeDraft)}
+                  >
+                    구간 선택
+                  </Button>
+                </div>
+              </>
+            ) : null}
+          </StudyReader>
+        ) : (
+          <p className="muted">자막 구간이 없습니다. 자막 파일을 다시 확인해 주세요.</p>
+        )}
+      </div>
+
+      <div className="study-controls" data-testid="controls" aria-label="재생 제어">
+        <div className="controls-rail">
+          {rangeDraft ? (
+            <div
+              className="range-editor"
+              role="group"
+              aria-label="구간 선택 편집"
+              data-motion="range-editor"
+            >
+              <div className="range-editor-row">
+                <span className="control-label">범위 단위</span>
+                <Button
+                  data-testid="range-unit-sentence"
+                  aria-pressed={rangeDraft.unit === 'sentence'}
+                  onClick={() => changeRangeUnit('sentence')}
+                >
+                  문장
+                </Button>
+                <Button
+                  data-testid="range-unit-paragraph"
+                  aria-pressed={rangeDraft.unit === 'paragraph'}
+                  onClick={() => changeRangeUnit('paragraph')}
+                >
+                  문단
+                </Button>
+                <span
+                  className="range-preview"
+                  data-testid="range-preview"
+                  aria-live="polite"
+                >
+                  {rangePreview
+                    ? `${rangePreview.count}개 문장 선택${
+                        rangePreview.paragraphCount > 0
+                          ? ` · ${rangePreview.paragraphCount}개 문단`
+                          : ''
+                      }`
+                    : '범위를 확인하지 못했습니다'}
+                </span>
               </div>
 
-              <p
-                className="sentence"
-                data-testid="current-sentence"
-                ref={sentenceRef}
-                onMouseUp={handleSentenceSelection}
-              >
-                {displayed.text.split(/\s+/).map((word, index) => (
-                  <span key={`${word}-${index}`}>
-                    {index > 0 ? ' ' : null}
-                    <button
-                      type="button"
-                      data-testid="word"
-                      className="word"
-                      onClick={(event) => openSheet(word, event.currentTarget)}
-                    >
-                      {word}
-                    </button>
-                  </span>
-                ))}
-              </p>
-
-              {translationConfirm ? (
-                <ConsentPrompt
-                  scope="translation"
-                  description="이 문장의 한국어 번역을 받을까요?"
-                  onConfirm={confirmTranslation}
-                  onCancel={() => setTranslationConfirm(false)}
-                />
-              ) : null}
-
-              {translationLoading ? <p className="muted">번역을 받는 중…</p> : null}
-
-              {translationVisible && translation ? (
-                <p className="translation" data-testid="translation">
-                  {translation}
-                </p>
-              ) : null}
-
-              <div className="current-actions">
+              <div className="range-editor-row range-editor-actions">
+                <Button data-testid="range-cancel" onClick={cancelRangeEditing}>
+                  취소
+                </Button>
                 <Button
-                  data-testid="translation-toggle"
-                  aria-pressed={translationVisible}
-                  onClick={toggleTranslation}
-                  disabled={translationLoading}
+                  data-testid="range-repeat"
+                  variant="primary"
+                  onClick={confirmRangeEditing}
+                  disabled={!engine}
                 >
-                  {translationVisible ? '번역 숨기기' : '번역 보기'}
+                  구간 반복
                 </Button>
               </div>
 
-              {aiError ? <Alert testId="explain-error">{aiError}</Alert> : null}
+              <div className="range-editor-more">
+                <button
+                  type="button"
+                  className="chip-button range-more-toggle"
+                  aria-expanded={rangeMoreOpen}
+                  onClick={() => setRangeMoreOpen((prev) => !prev)}
+                >
+                  {rangeMoreOpen ? '경계 미세 조절 닫기' : '경계 미세 조절'}
+                </button>
+                {rangeMoreOpen ? (
+                  <div className="range-editor-more-body">
+                    <div className="range-editor-row">
+                      <span className="control-label">시작</span>
+                      <Button
+                        aria-label="시작 경계를 한 단위 앞으로"
+                        onClick={() => stepRangeHandle('start', -1)}
+                      >
+                        −1
+                      </Button>
+                      <Button
+                        aria-label="시작 경계를 한 단위 뒤로"
+                        onClick={() => stepRangeHandle('start', 1)}
+                      >
+                        +1
+                      </Button>
+                      <span className="control-label">끝</span>
+                      <Button
+                        aria-label="끝 경계를 한 단위 앞으로"
+                        onClick={() => stepRangeHandle('end', -1)}
+                      >
+                        −1
+                      </Button>
+                      <Button
+                        aria-label="끝 경계를 한 단위 뒤로"
+                        onClick={() => stepRangeHandle('end', 1)}
+                      >
+                        +1
+                      </Button>
+                    </div>
 
-              {item.captionSource.kind !== 'sample' ? (
-                <p className="muted small">
-                  번역·설명은 확인을 거쳐 현재 문장과 고른 표현만 AI 로 보냅니다. 영상 주소·전체
-                  자막은 보내지 않습니다.
-                </p>
-              ) : null}
-            </section>
+                    <p className="control-label small">
+                      문단은 의미 단락이 아니라 18초·3구간·900ms 무음 기준으로 묶은 읽기
+                      단위입니다.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            </div>
           ) : (
-            <p className="muted">자막 구간이 없습니다. 자막 파일을 다시 확인해 주세요.</p>
+            <>
+              <div className="control-row transport-row">
+                <div className="transport-side transport-side-start">
+                  <Button
+                    data-testid="open-settings"
+                    className="transport-button settings-trigger"
+                    aria-label="재생 속도 및 자막 설정"
+                    aria-expanded={settingsOpen}
+                    onClick={() => setSettingsOpen(true)}
+                  >
+                    <svg
+                      className="settings-trigger-icon"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <line x1="4" y1="8" x2="20" y2="8" />
+                      <line x1="4" y1="16" x2="20" y2="16" />
+                      <circle cx="9" cy="8" r="2" fill="currentColor" />
+                      <circle cx="15" cy="16" r="2" fill="currentColor" />
+                    </svg>
+                    <span>{rate}×</span>
+                  </Button>
+                  <Button
+                    data-testid="prev-sentence"
+                    className="transport-button"
+                    aria-label="이전 문장"
+                    onClick={() => stepSegment(-1)}
+                    disabled={!engine}
+                  >
+                    이전
+                  </Button>
+                </div>
+                <Button
+                  data-testid="play-toggle"
+                  aria-pressed={isPlaying}
+                  variant="primary"
+                  className="play-button"
+                  onClick={togglePlay}
+                  disabled={!engine}
+                >
+                  {isPlaying ? '일시정지' : '재생'}
+                </Button>
+                <div className="transport-side transport-side-end">
+                  <Button
+                    data-testid="next-sentence"
+                    className="transport-button"
+                    aria-label="다음 문장"
+                    onClick={() => stepSegment(1)}
+                    disabled={!engine}
+                  >
+                    다음
+                  </Button>
+                  <Button
+                    data-testid="repeat-toggle"
+                    className="transport-button"
+                    aria-pressed={Boolean(playback?.repeatRange) || isRepeating}
+                    onClick={toggleRepeat}
+                    disabled={!engine || !displayed}
+                  >
+                    <span className="transport-label-long">
+                      {playback?.repeatRange ? '반복 해제' : isRepeating ? '반복 중' : '반복'}
+                    </span>
+                    <span className="transport-label-short">
+                      {playback?.repeatRange || isRepeating ? '해제' : '반복'}
+                    </span>
+                  </Button>
+                </div>
+              </div>
+
+              {playback?.repeatRange ? (
+                <span className="repeat-status" data-testid="repeat-status" role="status">
+                  반복 중
+                </span>
+              ) : null}
+            </>
           )}
         </div>
-
-        <section className="study-list" aria-label="자막 목록">
-          <h2 className="section-title">자막</h2>
-          <ol className="segment-list">
-            {item.segments.map((segment, index) => {
-              const isCurrent = displayed?.id === segment.id;
-
-              return (
-                <li key={segment.id}>
-                  <button
-                    type="button"
-                    data-testid="segment-row"
-                    className="segment-row"
-                    aria-current={isCurrent ? 'true' : undefined}
-                    onClick={() => selectSegment(segment)}
-                  >
-                    <span className="segment-number">
-                      {String(index + 1).padStart(2, '0')}
-                    </span>
-                    <span className="segment-text">{segment.text}</span>
-                    <span className="segment-side">
-                      {isCurrent ? <span className="segment-state">현재</span> : null}
-                      <span className="timecode">{formatTimecode(segment.startMs)}</span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
       </div>
 
-      <div className="study-controls" data-testid="controls">
-        <div className="control-row">
-          <Button
-            data-testid="prev-sentence"
-            aria-label="이전 문장"
-            onClick={() => stepSegment(-1)}
-            disabled={!engine}
-          >
-            이전
-          </Button>
-          <Button
-            data-testid="play-toggle"
-            aria-pressed={isPlaying}
-            variant="primary"
-            onClick={togglePlay}
-            disabled={!engine}
-          >
-            {isPlaying ? '일시정지' : '재생'}
-          </Button>
-          <Button
-            data-testid="next-sentence"
-            aria-label="다음 문장"
-            onClick={() => stepSegment(1)}
-            disabled={!engine}
-          >
-            다음
-          </Button>
-          <Button aria-label="현재 문장 다시 듣기" onClick={replayCurrent} disabled={!engine}>
-            다시 듣기
-          </Button>
-          <Button
-            data-testid="repeat-toggle"
-            aria-pressed={isRepeating}
-            onClick={toggleRepeat}
-            disabled={!engine || !displayed}
-          >
-            {isRepeating ? '반복 중' : '반복'}
-          </Button>
-        </div>
+      <BottomSheet
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        title="재생 · 자막 설정"
+        subtitle="배속, 자막 싱크, 어휘 밑줄을 조절합니다"
+        testId="settings-sheet"
+        motionId="settings-sheet"
+      >
+        <div className="settings-sheet-grid">
+          <section className="settings-card" aria-label="재생 속도">
+            <div className="settings-card-head">
+              <span className="settings-card-title">재생 속도</span>
+              <span className="settings-card-value">{rate}×</span>
+            </div>
+            <div className="rate-chips-grid" role="group" aria-label="배속 선택">
+              {availableRates.map((option) => {
+                const selectedRate = Math.abs(option - rate) < 0.001;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    data-testid="rate-option"
+                    data-rate={option}
+                    className={`chip-button rate-chip${selectedRate ? ' is-selected' : ''}`}
+                    aria-pressed={selectedRate}
+                    disabled={!engine}
+                    onClick={() => changeRate(option)}
+                  >
+                    {option}×
+                  </button>
+                );
+              })}
+            </div>
+          </section>
 
-        <details className="control-more">
-          <summary>자막·속도 조정</summary>
-          <div className="control-more-body">
-            <div className="control-group">
-              <span className="control-label">자막 보정</span>
+          <section className="settings-card" aria-label="자막 싱크 보정">
+            <div className="settings-card-head">
+              <span className="settings-card-title">자막 싱크 보정</span>
+              <div className="settings-card-value-row">
+                <span className="timecode settings-offset-value" data-testid="offset-value">
+                  {formatOffset(offsetMs)}
+                </span>
+                {offsetMs !== 0 ? (
+                  <button
+                    type="button"
+                    className="chip-button"
+                    disabled={!engine}
+                    onClick={() => changeOffset(-offsetMs)}
+                  >
+                    초기화
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <div className="offset-stepper-row">
               <Button
+                variant="secondary"
+                aria-label="자막 보정값 0.5초 줄이기"
+                onClick={() => changeOffset(-OFFSET_STEP_MS * 5)}
+                disabled={!engine}
+              >
+                −0.5초
+              </Button>
+              <Button
+                variant="secondary"
                 aria-label="자막 보정값 0.1초 줄이기"
                 onClick={() => changeOffset(-OFFSET_STEP_MS)}
                 disabled={!engine}
               >
                 −0.1초
               </Button>
-              <span className="timecode">{formatOffset(offsetMs)}</span>
               <Button
+                variant="secondary"
                 aria-label="자막 보정값 0.1초 늘리기"
                 onClick={() => changeOffset(OFFSET_STEP_MS)}
                 disabled={!engine}
               >
                 +0.1초
               </Button>
-              <span className="control-label">
-                값이 클수록 자막이 영상보다 먼저 표시됩니다.
-              </span>
-            </div>
-
-            <div className="control-group">
-              <label className="control-label" htmlFor="playback-rate">
-                속도
-              </label>
-              <select
-                id="playback-rate"
-                value={rate}
-                onChange={(event) => changeRate(Number(event.target.value))}
+              <Button
+                variant="secondary"
+                aria-label="자막 보정값 0.5초 늘리기"
+                onClick={() => changeOffset(OFFSET_STEP_MS * 5)}
                 disabled={!engine}
               >
-                {availableRates.map((option) => (
-                  <option key={option} value={option}>
-                    {option}×
-                  </option>
-                ))}
-              </select>
+                +0.5초
+              </Button>
+            </div>
+            <p className="field-hint">값이 클수록 자막이 영상보다 먼저 표시됩니다.</p>
+          </section>
+
+          <section className="settings-card" aria-label="어휘 강조">
+            <div className="settings-card-head">
+              <span className="settings-card-title">어휘 밑줄</span>
+              <span className="vocab-legend" aria-label="어휘 등급 범례">
+                <span className="vocab-legend-item level-basic">기초</span>
+                <span className="vocab-legend-item level-intermediate">중급</span>
+                <span className="vocab-legend-item level-advanced">고급</span>
+              </span>
+            </div>
+            <div className="segmented-control segmented-control-3" role="group" aria-label="어휘 강조 범위">
+              <button
+                type="button"
+                data-testid="vocab-core"
+                className={`segmented-option${vocabularyMode === 'core' ? ' is-active' : ''}`}
+                aria-pressed={vocabularyMode === 'core'}
+                onClick={() => setVocabularyMode('core')}
+              >
+                핵심
+              </button>
+              <button
+                type="button"
+                data-testid="vocab-all"
+                className={`segmented-option${vocabularyMode === 'all' ? ' is-active' : ''}`}
+                aria-pressed={vocabularyMode === 'all'}
+                onClick={() => setVocabularyMode('all')}
+              >
+                전체
+              </button>
+              <button
+                type="button"
+                data-testid="vocab-off"
+                className={`segmented-option${vocabularyMode === 'off' ? ' is-active' : ''}`}
+                aria-pressed={vocabularyMode === 'off'}
+                onClick={() => setVocabularyMode('off')}
+              >
+                끄기
+              </button>
+            </div>
+          </section>
+        </div>
+      </BottomSheet>
+
+      <BottomSheet
+        open={Boolean(sheetExpression)}
+        onClose={closeSheet}
+        title={sheetExpression ?? ''}
+        subtitle={sheetBand ? BAND_LABEL[sheetBand] : undefined}
+        testId="explain-sheet"
+        motionId="expression-sheet"
+        sheetRef={sheetRef}
+      >
+        {displayed && displayedTokens.length > 1 ? (
+          <div className="token-span-section">
+            <p className="muted small">앞뒤 단어를 눌러 숙어·표현 범위를 넓힐 수 있어요</p>
+            <div className="token-span-picker" role="group" aria-label="표현 범위 확장">
+              {displayedTokens.map((entry) => {
+                const selectedToken =
+                  selectedTokenSpan !== null &&
+                  entry.index >= selectedTokenSpan.start &&
+                  entry.index <= selectedTokenSpan.end;
+                return (
+                  <button
+                    key={`${entry.index}-${entry.token}`}
+                    type="button"
+                    data-testid="idiom-token"
+                    className={`chip-button${selectedToken ? ' is-selected' : ''}`}
+                    aria-pressed={selectedToken}
+                    onClick={() => adjustTokenSpan(entry.index)}
+                  >
+                    {entry.token}
+                  </button>
+                );
+              })}
             </div>
           </div>
-        </details>
-      </div>
+        ) : null}
 
-      {sheetExpression ? (
-        <section
-          className="explain-sheet"
-          data-testid="explain-sheet"
-          role="dialog"
-          aria-label="표현 설명"
-          ref={sheetRef}
-        >
-          <div className="explain-head">
-            <p className="explain-expression">{sheetExpression}</p>
-            <Button variant="ghost" onClick={closeSheet}>
-              닫기
-            </Button>
-          </div>
+        {sheetConfirm ? (
+          <ConsentPrompt
+            scope="meaning"
+            description={`‘${sheetExpression}’의 문맥 속 뜻을 물어볼까요?`}
+            onConfirm={confirmMeaning}
+            onCancel={() => setSheetConfirm(false)}
+          />
+        ) : sheetLoading ? (
+          <p className="muted">뜻을 찾는 중…</p>
+        ) : sheetMeaning ? (
+          <p className="explain-meaning">{sheetMeaning}</p>
+        ) : (
+          <p className="muted">저장된 뜻이 아직 없습니다. AI 조회나 아래 직접 메모를 남겨 보세요.</p>
+        )}
 
-          {sheetConfirm ? (
-            <ConsentPrompt
-              scope="meaning"
-              description={`‘${sheetExpression}’의 문맥 속 뜻을 물어볼까요?`}
-              onConfirm={confirmMeaning}
-              onCancel={() => setSheetConfirm(false)}
-            />
-          ) : sheetLoading ? (
-            <p className="muted">뜻을 찾는 중…</p>
-          ) : sheetMeaning ? (
-            <p className="explain-meaning">{sheetMeaning}</p>
-          ) : (
-            <p className="muted">이 표현의 설명이 아직 없습니다.</p>
-          )}
+        {aiError ? <Alert testId="explain-error">{aiError}</Alert> : null}
 
+        <form className="meaning-memo-form" onSubmit={handleSaveCustomMemo}>
+          <label className="sr-only" htmlFor="meaning-memo-input">
+            직접 뜻 메모
+          </label>
+          <input
+            id="meaning-memo-input"
+            data-testid="meaning-memo-input"
+            type="text"
+            placeholder="직접 뜻이나 기억할 메모 적기…"
+            value={memoDraft}
+            onChange={(event) => {
+              setMemoDraft(event.target.value);
+              setMemoSavedNotice(false);
+            }}
+          />
+          <Button type="submit" disabled={memoDraft.trim().length === 0}>
+            메모 저장
+          </Button>
+        </form>
+
+        {memoSavedNotice ? (
+          <Alert tone="success">뜻 메모를 저장했습니다.</Alert>
+        ) : null}
+
+        <div className="sheet-primary-action">
           <Button
             data-testid="save-expression"
             variant="primary"
@@ -909,14 +1738,28 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
           >
             {saveState === 'saving' ? '저장 중…' : isSaved ? '저장 해제' : '표현 저장'}
           </Button>
+        </div>
 
-          {saveState === 'saved' || saveState === 'removed' ? (
-            <Alert tone="info" testId="save-status">
-              {saveState === 'saved' ? '표현을 저장했습니다.' : '저장을 해제했습니다.'}
-            </Alert>
-          ) : null}
-        </section>
-      ) : null}
+        {saveState === 'saved' || saveState === 'removed' ? (
+          <Alert tone="info" testId="save-status">
+            {saveState === 'saved' ? '표현을 저장했습니다.' : '저장을 해제했습니다.'}
+          </Alert>
+        ) : null}
+      </BottomSheet>
+
+      <PracticeSheet
+        open={Boolean(practiceSegment)}
+        segment={practiceSegment}
+        translationText={practiceTranslation}
+        savedKeys={savedKeysForDisplayed}
+        rate={rate}
+        availableRates={availableRates}
+        onClose={closePractice}
+        onPlayClip={playPracticeClip}
+        onPauseMedia={() => engine?.pause()}
+        onCompletePractice={handleCompletePractice}
+        onQuickSaveExpression={handleQuickSaveFromPractice}
+      />
     </div>
   );
 }

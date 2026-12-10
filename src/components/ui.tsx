@@ -10,6 +10,8 @@
 import Link from 'next/link';
 import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 
+import { countDueReviews, listItems } from '@/lib/library';
+
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
 
 type DataAttributes = { [key: `data-${string}`]: string | number | boolean | undefined };
@@ -70,9 +72,32 @@ export function Button({
   variant = 'secondary',
   className,
   type = 'button',
+  isLoading = false,
+  disabled,
+  children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant } & DataAttributes) {
-  return <button type={type} className={buttonClass(variant, className)} {...props} />;
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: ButtonVariant;
+  isLoading?: boolean;
+} & DataAttributes) {
+  return (
+    <button
+      {...props}
+      type={type}
+      className={[buttonClass(variant, className), isLoading ? 'is-loading' : '']
+        .filter(Boolean)
+        .join(' ')}
+      disabled={disabled || isLoading}
+      aria-busy={isLoading || undefined}
+    >
+      <span className={`button-content${isLoading ? ' is-loading' : ''}`}>{children}</span>
+      {isLoading ? (
+        <span className="button-loading" aria-hidden="true">
+          •••
+        </span>
+      ) : null}
+    </button>
+  );
 }
 
 export function LinkButton({
@@ -127,23 +152,26 @@ export function Field({
   );
 }
 
+export type AlertTone = 'error' | 'danger' | 'info' | 'success' | 'warning';
+
 export function Alert({
+  title,
   tone = 'error',
   testId,
   children,
 }: {
-  tone?: 'error' | 'info';
+  title?: ReactNode;
+  tone?: AlertTone;
   testId?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
+  const role = tone === 'error' || tone === 'danger' ? 'alert' : 'status';
+
   return (
-    <p
-      className={`alert alert-${tone}`}
-      role={tone === 'error' ? 'alert' : 'status'}
-      data-testid={testId}
-    >
+    <div className={`alert alert-${tone}`} role={role} data-testid={testId}>
+      {title ? <strong className="alert-title">{title}</strong> : null}
       {children}
-    </p>
+    </div>
   );
 }
 
@@ -158,16 +186,145 @@ export function Timecode({ ms }: { ms: number }) {
   return <span className="timecode">{formatTimecode(ms)}</span>;
 }
 
-export function AppHeader() {
+export type AppSection = 'library' | 'add' | 'saved' | 'watch';
+
+/**
+ * 화면 상단 머리 & 하단 앱 탭바.
+ * - 상단은 브랜드 타이틀만 단정하게 두고, 주요 화면 이동은 하단 탭바가 맡는다.
+ * - 복습 탭의 접근성 이름에는 '저장한 표현'을 유지해 기존 내비게이션 계약을 지킨다.
+ */
+export function AppTabBar({
+  section,
+  dueCount,
+}: {
+  section?: AppSection;
+  dueCount?: number;
+}) {
+  const [loadedDue, setLoadedDue] = useState(0);
+
+  useEffect(() => {
+    if (typeof dueCount === 'number') return;
+
+    let cancelled = false;
+    listItems()
+      .then((items) => {
+        if (!cancelled) setLoadedDue(countDueReviews(items));
+      })
+      .catch(() => {
+        // 보관함 미초기화 환경에서는 배지 없이 조용히 넘긴다.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dueCount, section]);
+
+  const badgeCount = typeof dueCount === 'number' ? dueCount : loadedDue;
+
   return (
-    <header className="app-header">
-      <NavLink className="app-brand" href="/">
-        Paroli
-      </NavLink>
-      <nav className="app-nav" aria-label="주요 화면">
-        <NavLink href="/saved">저장한 표현</NavLink>
-        <NavLink href="/add">영상 추가</NavLink>
-      </nav>
-    </header>
+    <nav className="app-tabbar" aria-label="주요 화면">
+      <div className="app-tabbar-inner">
+        <NavLink
+          href="/"
+          className="tabbar-link"
+          aria-current={section === 'library' ? 'page' : undefined}
+        >
+          <svg
+            className="tabbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 10.5 12 3l9 7.5" />
+            <path d="M5 9.5V20h14V9.5" />
+          </svg>
+          <span className="tabbar-label">홈</span>
+        </NavLink>
+
+        <NavLink
+          href="/saved"
+          className="tabbar-link"
+          aria-current={section === 'saved' ? 'page' : undefined}
+        >
+          <span className="tabbar-icon-wrap">
+            <svg
+              className="tabbar-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="4" y="5" width="16" height="14" rx="3" />
+              <path d="M8 10h8" />
+              <path d="M8 14h5" />
+            </svg>
+            {badgeCount > 0 ? (
+              <span className="tabbar-badge" aria-label={`오늘 복습 ${badgeCount}개`}>
+                {badgeCount > 99 ? '99+' : badgeCount}
+              </span>
+            ) : null}
+          </span>
+          <span className="tabbar-label">
+            복습<span className="sr-only"> 저장한 표현</span>
+          </span>
+        </NavLink>
+
+        <NavLink
+          href="/add"
+          className="tabbar-link"
+          aria-current={section === 'add' ? 'page' : undefined}
+        >
+          <svg
+            className="tabbar-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 8v8" />
+            <path d="M8 12h8" />
+          </svg>
+          <span className="tabbar-label">영상 추가</span>
+        </NavLink>
+      </div>
+    </nav>
+  );
+}
+
+export function AppHeader({
+  section,
+  dueCount,
+}: {
+  section?: AppSection;
+  dueCount?: number;
+}) {
+  return (
+    <>
+      <header className="app-header">
+        <div className="app-header-inner">
+          <NavLink
+            className="app-brand"
+            href="/"
+            aria-current={section === 'library' ? 'page' : undefined}
+          >
+            <span className="brand-dot" aria-hidden="true" />
+            <span>Paroli</span>
+          </NavLink>
+          <span className="app-header-tagline">듣고 · 익히고 · 복습하기</span>
+        </div>
+      </header>
+      {section !== 'watch' ? <AppTabBar section={section} dueCount={dueCount} /> : null}
+    </>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 학습 `/watch/[id]` — 항목을 읽어 StudyPlayer 에 넘긴다.
+ * 학습 `/watch/[id]` — 100dvh 몰입형 앱 셸.
  * 저장 목록에서 온 `?segment=` 링크는 한 번만 적용하고, 찾지 못하면 일반 이어보기로 돌아간다.
  */
 
@@ -9,7 +9,7 @@ import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { StudyPlayer } from '@/components/study-player';
-import { Alert, AppHeader, LinkButton, NavLink } from '@/components/ui';
+import { Alert, AppTabBar, LinkButton } from '@/components/ui';
 import { getItem, type LibraryItem } from '@/lib/library';
 
 export default function WatchPage() {
@@ -51,41 +51,46 @@ export default function WatchPage() {
   }, [id]);
 
   return (
-    <div className="page">
-      <AppHeader />
-
-      <main className="page-body" data-testid="watch">
-        {status === 'loading' ? <p className="muted">학습 화면을 준비하는 중…</p> : null}
+    <div className="watch-app-shell">
+      <main className="watch-shell" data-testid="watch">
+        {status === 'loading' ? (
+          <div className="watch-skeleton" aria-label="학습 화면을 준비하는 중">
+            <div className="skeleton-video" />
+            <div className="skeleton-lines">
+              <div className="skeleton-line skeleton-line-lg" />
+              <div className="skeleton-line skeleton-line-md" />
+              <div className="skeleton-line skeleton-line-sm" />
+            </div>
+          </div>
+        ) : null}
 
         {status === 'error' ? (
-          <Alert>보관함을 읽지 못했습니다. 브라우저 저장소 설정을 확인해 주세요.</Alert>
+          <div className="page-body">
+            <Alert>보관함을 읽지 못했습니다. 브라우저 저장소 설정을 확인해 주세요.</Alert>
+            <AppTabBar section="watch" />
+          </div>
         ) : null}
 
         {status === 'missing' ? (
-          <section className="empty">
-            <h1 className="page-title">영상을 찾지 못했습니다</h1>
-            <p className="muted">
-              저장 기록이 지워졌거나 다른 기기에서 만든 항목입니다. 보관함에서 다시 골라 주세요.
-            </p>
-            <div className="button-row">
-              <LinkButton href="/" variant="primary">
-                라이브러리로
-              </LinkButton>
-              <LinkButton href="/add">영상 추가</LinkButton>
-            </div>
-          </section>
+          <div className="page-body">
+            <section className="empty">
+              <h1 className="page-title">영상을 찾지 못했습니다</h1>
+              <p className="muted">
+                저장 기록이 지워졌거나 다른 기기에서 만든 항목입니다. 보관함에서 다시 골라 주세요.
+              </p>
+              <div className="button-row">
+                <LinkButton href="/" variant="primary">
+                  라이브러리로
+                </LinkButton>
+                <LinkButton href="/add">영상 추가</LinkButton>
+              </div>
+            </section>
+            <AppTabBar section="watch" />
+          </div>
         ) : null}
 
         {status === 'ready' && item ? (
-          <>
-            <p className="watch-title-row">
-              <NavLink className="muted" href="/">
-                라이브러리
-              </NavLink>
-              <span className="watch-title">{item.title}</span>
-            </p>
-            <StudyPlayer item={item} initialSegmentId={initialSegmentId} />
-          </>
+          <StudyPlayer item={item} initialSegmentId={initialSegmentId} />
         ) : null}
       </main>
     </div>

@@ -15,6 +15,7 @@
 
 import type { Cue, Segment } from './captions';
 import type { CaptionSource, FileIdentity, MediaSource } from './sources';
+import { computeNextSrs, isExpressionDue, type SrsRating } from './srs';
 
 export interface SavedExpression {
   segmentId: string;
@@ -23,6 +24,12 @@ export interface SavedExpression {
   /** 중복 확인용 정규화 키(소문자·공백 정리). */
   key: string;
   createdAt: number;
+  /** 경량 SRS 단계(0: 학습 중, 1~2: 익숙함, 3: 마스터). 미정의는 0으로 본다. */
+  srsStage?: number;
+  /** 다음 복습 예정 시각(ms). 미정의는 즉시 복습 대상이다. */
+  nextReviewAt?: number;
+  lastReviewedAt?: number;
+  reviewCount?: number;
 }
 
 /** 한 구간에 대해 저장해 둔 AI 결과. 없으면 빈 상태로 본다. */
@@ -44,6 +51,8 @@ export interface LibraryItem {
   progressMs: number;
   offsetMs: number;
   savedExpressions: SavedExpression[];
+  /** 연습을 마친 구간 ID 목록. 예전 항목에는 없다. */
+  practicedSegmentIds?: string[];
   /** 예전 항목에는 없다. 항상 `item.segmentNotes ?? {}` 로 읽는다. */
   segmentNotes?: Record<string, SegmentNotes>;
   createdAt: number;
@@ -249,6 +258,94 @@ export async function toggleSaved(
   });
 
   return { saved };
+}
+
+/** 이미 저장돼 있으면 유지하고, 없으면 새로 저장한다(연습 후 원탭 담기용). */
+export async function ensureSaved(
+  id: string,
+  segmentId: string,
+  expression: string,
+): Promise<{ saved: boolean; alreadyExisted: boolean }> {
+  const key = normalizeExpression(expression);
+  if (key.length === 0) {
+    throw new Error('저장할 표현이 비어 있습니다.');
+  }
+
+  let alreadyExisted = false;
+
+  await updateItem(id, (item) => {
+    const exists = item.savedExpressions.some(
+      (entry) => entry.segmentId === segmentId && entry.key === key,
+    );
+    if (exists) {
+      alreadyExisted = true;
+      return;
+    }
+
+    item.savedExpressions = [
+      ...item.savedExpressions,
+      {
+        segmentId,
+        expression: expression.trim().replace(/\s+/g, ' '),
+        key,
+        createdAt: Date.now(),
+      },
+    ];
+  });
+
+  return { saved: true, alreadyExisted };
+}
+
+/** 구간 연습을 완료한 문장을 기록한다. */
+export async function markSegmentPracticed(id: string, segmentId: string): Promise<LibraryItem> {
+  if (!segmentId) {
+    throw new Error('구간 정보가 비어 있습니다.');
+  }
+
+  return updateItem(id, (item) => {
+    const current = item.practicedSegmentIds ?? [];
+    if (current.includes(segmentId)) return;
+    item.practicedSegmentIds = [...current, segmentId];
+  });
+}
+
+/** 복습 평가('hard' | 'good' | 'easy')에 따라 다음 SRS 일정을 갱신한다. */
+export async function reviewSavedExpression(
+  id: string,
+  segmentId: string,
+  expression: string,
+  rating: SrsRating,
+  now = Date.now(),
+): Promise<LibraryItem> {
+  const key = normalizeExpression(expression);
+  if (key.length === 0) {
+    throw new Error('복습할 표현이 비어 있습니다.');
+  }
+
+  return updateItem(id, (item) => {
+    let found = false;
+    item.savedExpressions = item.savedExpressions.map((entry) => {
+      if (entry.segmentId !== segmentId || entry.key !== key) return entry;
+      found = true;
+      const schedule = computeNextSrs(entry.srsStage, entry.reviewCount, rating, now);
+      return { ...entry, ...schedule };
+    });
+
+    if (!found) {
+      throw new Error('저장된 표현을 찾을 수 없습니다.');
+    }
+  });
+}
+
+/** 오늘 복습이 필요한 표현 총 개수를 센다. */
+export function countDueReviews(items: readonly LibraryItem[], now = Date.now()): number {
+  let count = 0;
+  for (const item of items) {
+    for (const entry of item.savedExpressions) {
+      if (isExpressionDue(entry, now)) count += 1;
+    }
+  }
+  return count;
 }
 
 /** 구간 번역을 항목에 남긴다. 다음 방문에는 네트워크 없이 보여 준다. */

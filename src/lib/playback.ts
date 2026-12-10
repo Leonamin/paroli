@@ -41,9 +41,17 @@ export interface PlayerAdapter {
 
 export type RepeatReleaseReason = 'segment-change' | 'seek-outside' | 'dispose';
 
+/** 화면에서 확정한 문장/문단 반복 범위. 자막 시계(보정 전) 기준이다. */
+export interface RepeatRange {
+  id: string;
+  startMs: number;
+  endMs: number;
+}
+
 export interface PlaybackState extends PlayerSnapshot {
   offsetMs: number;
   repeatSegmentId: string | null;
+  repeatRange: RepeatRange | null;
 }
 
 export interface PlaybackEngineOptions {
@@ -65,8 +73,16 @@ export interface PlaybackEngine {
   setOffsetMs(offsetMs: number): void;
   /** 사용자 동작에서 호출한다. 시작 지점으로 이동한 뒤 재생을 요청한다. */
   enableRepeat(segment: Segment): Promise<void>;
+  /**
+   * 확정한 문장/문단 범위를 반복한다. 시작 지점으로 이동한 뒤 재생을 요청한다.
+   * 유효하지 않거나 길이가 0인 범위는 재생하지 않고 거절한다.
+   */
+  enableRangeRepeat(range: RepeatRange): Promise<void>;
+  /** 단일 구간을 한 번만 재생하고 끝 지점에서 자동 일시정지한다. */
+  playClip(range: { startMs: number; endMs: number }): Promise<void>;
   disableRepeat(): void;
   getRepeatSegmentId(): string | null;
+  getRepeatRange(): RepeatRange | null;
   dispose(): void;
 }
 
@@ -83,6 +99,43 @@ export function segmentWindow(segment: Segment, offsetMs: number): { startMs: nu
     startMs: segment.startMs - offsetMs,
     endMs: segment.endMs - offsetMs,
   };
+}
+
+/**
+ * 보정값을 적용한 반복 범위 창. `segmentWindow` 와 같은 규칙을 한 번만 적용한다.
+ * 자막 시각 `[start, end)` 는 영상 시계에서 `[start - offset, end - offset)` 이다.
+ */
+export function rangeWindow(range: RepeatRange, offsetMs: number): { startMs: number; endMs: number } {
+  return {
+    startMs: range.startMs - offsetMs,
+    endMs: range.endMs - offsetMs,
+  };
+}
+
+/**
+ * 반복 범위를 영상 유효 범위로 제한한다.
+ * 영상 길이를 모르거나 0 이면 재생을 거절하고(`null`), 알면 양쪽을 제한한다.
+ * 제한 뒤 길이가 0 이 되는 범위도 거절한다.
+ */
+export function clampRepeatRange(range: RepeatRange, durationMs: number): RepeatRange | null {
+  if (
+    typeof range.id !== 'string' ||
+    range.id.length === 0 ||
+    !Number.isFinite(range.startMs) ||
+    !Number.isFinite(range.endMs)
+  ) {
+    return null;
+  }
+
+  // 영상 길이를 모르거나 0 이면 반복 재생을 시작할 수 없다.
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return null;
+
+  const startMs = Math.min(Math.max(0, range.startMs), durationMs);
+  const endMs = Math.min(Math.max(0, range.endMs), durationMs);
+
+  if (endMs <= startMs) return null;
+
+  return { id: range.id, startMs, endMs };
 }
 
 /**
@@ -156,6 +209,8 @@ export function createPlaybackEngine(
   };
   let offsetMs = 0;
   let repeatSegment: Segment | null = null;
+  let repeatRange: RepeatRange | null = null;
+  let clipStopAtMs: number | null = null;
   let seekInFlight: Promise<void> | null = null;
   let repeatCooldownUntil = 0;
   let disposed = false;
@@ -170,7 +225,9 @@ export function createPlaybackEngine(
     return {
       ...adapterState,
       offsetMs,
-      repeatSegmentId: repeatSegment?.id ?? null,
+      // 기존 화면은 repeatSegmentId 하나로 '반복 중'을 판정하므로 범위 반복도 같은 id 를 준다.
+      repeatSegmentId: repeatSegment?.id ?? repeatRange?.id ?? null,
+      repeatRange,
     };
   }
 
@@ -180,11 +237,19 @@ export function createPlaybackEngine(
   }
 
   function releaseRepeat(reason: RepeatReleaseReason): void {
-    if (!repeatSegment) return;
+    if (!repeatSegment && !repeatRange) return;
 
     repeatSegment = null;
+    repeatRange = null;
     publish();
     options.onRepeatReleased?.(reason);
+  }
+
+  /** 현재 반복 중인 범위를 영상 시계 창으로 돌려준다. 반복이 없으면 null. */
+  function activeRepeatWindow(): { startMs: number; endMs: number } | null {
+    if (repeatRange) return rangeWindow(repeatRange, offsetMs);
+    if (repeatSegment) return segmentWindow(repeatSegment, offsetMs);
+    return null;
   }
 
   function performSeek(timeMs: number): Promise<void> {
@@ -211,18 +276,31 @@ export function createPlaybackEngine(
       publish();
     }
 
-    if (!repeatSegment || seekInFlight || Date.now() < repeatCooldownUntil) return;
+    // 일시정지·버퍼링·탐색 중에는 반복 때문에 시계를 새로 움직이지 않는다.
+    // 영상이 끝난 경우는 사용자 일시정지가 아니므로, 범위 끝이 영상 끝과 같아도 다시 돈다.
+    const ended = adapterState.status === 'ended';
+    if ((adapterState.paused && !ended) || adapterState.status === 'loading') return;
 
-    const window = segmentWindow(repeatSegment, offsetMs);
+    if (clipStopAtMs !== null && !seekInFlight && timeMs >= clipStopAtMs) {
+      clipStopAtMs = null;
+      adapter.pause();
+      return;
+    }
+
+    const window = activeRepeatWindow();
+    if (!window || seekInFlight || Date.now() < repeatCooldownUntil) return;
+
     if (timeMs >= window.endMs) {
       repeatCooldownUntil = Date.now() + REPEAT_COOLDOWN_MS;
-      void performSeek(window.startMs);
+      void performSeek(window.startMs).then(() => {
+        if (ended) void startAdapterPlay();
+      });
     }
   }
 
   const timer = setInterval(tick, pollIntervalMs);
 
-  async function play(): Promise<void> {
+  async function startAdapterPlay(): Promise<void> {
     try {
       await adapter.play();
     } catch {
@@ -230,19 +308,33 @@ export function createPlaybackEngine(
     }
   }
 
+  async function play(): Promise<void> {
+    clipStopAtMs = null;
+    await startAdapterPlay();
+  }
+
   async function seekTo(timeMs: number): Promise<void> {
+    clipStopAtMs = null;
     const target = clampSeek(timeMs, adapter.durationMs());
 
-    if (repeatSegment) {
-      const window = segmentWindow(repeatSegment, offsetMs);
-      if (target < window.startMs || target >= window.endMs) releaseRepeat('seek-outside');
+    const window = activeRepeatWindow();
+    if (window && (target < window.startMs || target >= window.endMs)) {
+      releaseRepeat('seek-outside');
     }
 
     await performSeek(target);
   }
 
   async function seekToSegment(segment: Segment): Promise<void> {
-    if (repeatSegment && repeatSegment.id !== segment.id) {
+    clipStopAtMs = null;
+    if (repeatRange) {
+      // 범위 안 문장을 고르면 반복을 유지하고, 범위 밖으로 나갈 때만 해제한다.
+      const startMs = segmentWindow(segment, offsetMs).startMs;
+      const window = rangeWindow(repeatRange, offsetMs);
+      if (startMs < window.startMs || startMs >= window.endMs) {
+        releaseRepeat('segment-change');
+      }
+    } else if (repeatSegment && repeatSegment.id !== segment.id) {
       releaseRepeat('segment-change');
     }
 
@@ -263,17 +355,61 @@ export function createPlaybackEngine(
   }
 
   async function enableRepeat(segment: Segment): Promise<void> {
+    clipStopAtMs = null;
+    repeatRange = null;
     repeatSegment = segment;
     publish();
 
     await performSeek(segmentWindow(segment, offsetMs).startMs);
-    await play();
+    await startAdapterPlay();
+  }
+
+  async function enableRangeRepeat(range: RepeatRange): Promise<void> {
+    clipStopAtMs = null;
+    const clamped = clampRepeatRange(range, adapter.durationMs());
+    if (!clamped) {
+      throw new Error('반복할 구간의 길이가 0입니다. 범위를 다시 골라 주세요.');
+    }
+
+    repeatSegment = null;
+    repeatRange = clamped;
+    publish();
+
+    // 확정한 시점에만 시작 위치로 이동한다. 손잡이 드래그는 플레이어를 건드리지 않는다.
+    await performSeek(rangeWindow(clamped, offsetMs).startMs);
+    await startAdapterPlay();
+  }
+
+  async function playClip(range: { startMs: number; endMs: number }): Promise<void> {
+    if (repeatSegment || repeatRange) {
+      repeatSegment = null;
+      repeatRange = null;
+      publish();
+    }
+
+    const shiftedStart = Math.max(0, range.startMs - offsetMs);
+    const shiftedEnd = range.endMs - offsetMs;
+    const durationMs = adapter.durationMs();
+    const boundedEnd =
+      Number.isFinite(durationMs) && durationMs > 0
+        ? Math.min(shiftedEnd, durationMs)
+        : shiftedEnd;
+
+    if (!Number.isFinite(shiftedStart) || !Number.isFinite(boundedEnd) || boundedEnd <= shiftedStart) {
+      return;
+    }
+
+    clipStopAtMs = boundedEnd;
+    await performSeek(shiftedStart);
+    await startAdapterPlay();
   }
 
   function disableRepeat(): void {
-    if (!repeatSegment) return;
+    clipStopAtMs = null;
+    if (!repeatSegment && !repeatRange) return;
 
     repeatSegment = null;
+    repeatRange = null;
     publish();
   }
 
@@ -307,8 +443,11 @@ export function createPlaybackEngine(
     getOffsetMs: () => offsetMs,
     setOffsetMs,
     enableRepeat,
+    enableRangeRepeat,
+    playClip,
     disableRepeat,
-    getRepeatSegmentId: () => repeatSegment?.id ?? null,
+    getRepeatSegmentId: () => repeatSegment?.id ?? repeatRange?.id ?? null,
+    getRepeatRange: () => repeatRange,
     dispose,
   };
 }

@@ -8,7 +8,7 @@
  * IndexedDB 는 건드리지 않는다. 저장 목록·진행 기록은 화면이 IndexedDB 에서 직접 읽는다.
  */
 
-const CACHE_NAME = 'paroli-cache-v3';
+const CACHE_NAME = 'paroli-cache-v4';
 const PRECACHE_PAGES = ['/', '/saved'];
 const PRECACHE_ASSETS = [
   '/manifest.webmanifest',

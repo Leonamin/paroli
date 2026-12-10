@@ -438,7 +438,7 @@ export function MediaPlayer({
         player = new YT.Player(mount, {
           videoId,
           host: 'https://www.youtube-nocookie.com',
-          playerVars: { playsinline: 1, rel: 0 },
+          playerVars: { playsinline: 1, rel: 0, cc_load_policy: 0, iv_load_policy: 3 },
           events: {
             onReady: () => {
               if (cancelled || !player) return;

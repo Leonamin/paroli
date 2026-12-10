@@ -48,6 +48,14 @@ export const SAMPLE_EXPRESSIONS: Record<string, string> = {
   hear: 'hear: 듣다. hear the words again 은 그 말을 다시 듣다.',
   words: 'words: 말, 단어들.',
   again: 'again: 다시.',
+  'morning light': 'morning light: 아침 햇빛.',
+  'wakes slowly': 'wake slowly: 천천히 잠에서 깨어나다.',
+  'make coffee': 'make coffee: 커피를 내리다(만들다).',
+  'listen to': 'listen to: …에 귀 기울여 듣다.',
+  'listen to the rain': 'listen to the rain: 빗소리에 귀를 기울이다.',
+  'small pause': 'small pause: 짧은 멈춤.',
+  'hear the words': 'hear the words: 그 말을 알아듣다.',
+  'hear the words again': 'hear the words again: 그 말을 다시 또렷이 듣다.',
 };
 
 export function sampleTranslation(segmentIndex: number): string | null {

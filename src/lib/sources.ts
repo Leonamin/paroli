@@ -41,7 +41,7 @@ export const MediaSource = {
 
 /** 어떤 자막을 어디서 가져왔는지 구분한다. 자동 취득 결과를 섞지 않기 위한 값이다. */
 export interface CaptionSource {
-  kind: 'sample' | 'user-file';
+  kind: 'sample' | 'user-file' | 'user-paste' | 'youtube-auto';
   label: string;
 }
 
@@ -100,6 +100,11 @@ export interface TranscriptProvider {
 export const SAMPLE_CAPTION_SOURCE: CaptionSource = {
   kind: 'sample',
   label: '자체 제작 샘플',
+};
+
+export const PASTE_CAPTION_SOURCE: CaptionSource = {
+  kind: 'user-paste',
+  label: '붙여넣은 스크립트',
 };
 
 export const transcriptProvider: TranscriptProvider = {
