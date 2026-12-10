@@ -1557,6 +1557,7 @@ textarea {
 
 .player-poster {
   position: absolute;
+  z-index: 0;
   inset: 0;
   display: grid;
   place-items: center;
@@ -1592,19 +1593,8 @@ textarea {
 }
 
 /* 일시정지 중 YouTube 가 띄우는 제목(위)과 다른 동영상 줄·로고(아래)를 덮는다. */
-.player-chrome-mask {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    to bottom,
-    var(--media-mask) 0,
-    var(--media-mask) 19%,
-    transparent 30%,
-    transparent 60%,
-    var(--media-mask) 74%,
-    var(--media-mask) 100%
-  );
-  pointer-events: none;
+.player-poster[data-paused='true'] img {
+  opacity: 0.55;
 }
 
 .player-caption {
@@ -2434,15 +2424,15 @@ textarea {
 }
 
 @media (min-width: 768px) {
-  /* PC: 왼쪽에 영상과 조작부를 붙여 두고, 오른쪽 자막이 화면 높이를 다 쓴다. */
+  /* PC: 왼쪽 영상, 오른쪽 자막. 재생 조작은 모바일과 같이 화면 맨 아래 고정 바에 둔다. */
   .study {
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-areas:
       'top top'
       'stage reader'
-      'dock reader';
+      'dock dock';
     column-gap: var(--space-6);
   }
 
@@ -2462,14 +2452,6 @@ textarea {
 
   .study-controls {
     grid-area: dock;
-    align-self: start;
-    max-height: none;
-    margin-top: var(--space-3);
-    padding: var(--space-3) 0 var(--space-3) var(--page-pad);
-    border-top: 0;
-    background: transparent;
-    box-shadow: none;
-    backdrop-filter: none;
   }
 
   .paroli-video {
@@ -3053,4 +3035,8 @@ textarea {
 .account-sync-line {
   color: var(--muted);
   font-size: 14px;
+}
+
+.paroli-youtube:focus {
+  outline: none;
 }

@@ -613,6 +613,55 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     }
   }
 
+  /* 키보드 단축키. 이벤트는 한 번만 걸고, 최신 동작은 ref 로 읽는다. */
+  const shortcutRef = useRef<{ enabled: boolean; run: (key: string) => boolean }>({
+    enabled: false,
+    run: () => false,
+  });
+  shortcutRef.current = {
+    enabled: Boolean(engine) && !settingsOpen && !sheetExpression && !practiceSegment && !rangeDraft,
+    run(key) {
+      switch (key) {
+        case ' ':
+          void togglePlay();
+          return true;
+        case 'a':
+        case 'arrowleft':
+          stepSegment(-1);
+          return true;
+        case 'd':
+        case 'arrowright':
+          stepSegment(1);
+          return true;
+        case 's':
+          void replayCurrent();
+          return true;
+        case 'r':
+          void toggleRepeat();
+          return true;
+        default:
+          return false;
+      }
+    },
+  };
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (!shortcutRef.current.enabled) return;
+
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="slider"]')) return;
+      // 버튼·링크에 초점이 있으면 Space 는 그 요소를 누르는 키로 남긴다.
+      if (event.key === ' ' && target?.closest('button, a')) return;
+
+      if (shortcutRef.current.run(event.key.toLowerCase())) event.preventDefault();
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   function changeOffset(deltaMs: number) {
     if (!engine) return;
 
@@ -1319,6 +1368,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                   started={hasStarted}
                   passThroughUntilStarted={item.media.kind === 'youtube' && !streamUrl}
                   coverYouTubeChrome={item.media.kind === 'youtube' && !streamUrl}
+                  stopped={playback?.status === 'paused' || playback?.status === 'ended'}
                   poster={youtubeId ? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg` : null}
                   segments={item.segments}
                   offsetMs={offsetMs}
@@ -1402,6 +1452,8 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                   </Button>
                   <Button
                     onClick={replayCurrent}
+                    aria-keyshortcuts="S"
+                    title="다시 듣기 (S)"
                     disabled={!engine || Boolean(rangeDraft)}
                   >
                     다시 듣기
@@ -1583,6 +1635,8 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                   <Button
                     data-testid="prev-sentence"
                     className="transport-button"
+                    aria-keyshortcuts="A ArrowLeft"
+                    title="이전 문장 (A, ←)"
                     aria-label="이전 문장"
                     onClick={() => stepSegment(-1)}
                     disabled={!engine}
@@ -1592,6 +1646,8 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                 </div>
                 <Button
                   data-testid="play-toggle"
+                  aria-keyshortcuts="Space"
+                  title="재생/일시정지 (Space)"
                   aria-pressed={isPlaying}
                   variant="primary"
                   className="play-button"
@@ -1604,6 +1660,8 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                   <Button
                     data-testid="next-sentence"
                     className="transport-button"
+                    aria-keyshortcuts="D ArrowRight"
+                    title="다음 문장 (D, →)"
                     aria-label="다음 문장"
                     onClick={() => stepSegment(1)}
                     disabled={!engine}
@@ -1613,6 +1671,8 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                   <Button
                     data-testid="repeat-toggle"
                     className="transport-button"
+                    aria-keyshortcuts="R"
+                    title="반복 (R)"
                     aria-pressed={Boolean(playback?.repeatRange) || isRepeating}
                     onClick={toggleRepeat}
                     disabled={!engine || !displayed}

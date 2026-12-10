@@ -457,6 +457,19 @@ export function MediaPlayer({
     const mount = document.createElement('div');
     host.appendChild(mount);
 
+    // 영상을 누르면 키보드 초점이 YouTube iframe 안으로 들어가 Paroli 단축키가 먹지 않는다.
+    // 초점이 iframe 으로 넘어가면 바로 이 문서로 되돌린다. 누르기 자체는 YouTube 가 이미 받았다.
+    const handleWindowBlur = () => {
+      window.setTimeout(() => {
+        const active = document.activeElement;
+        if (active instanceof HTMLIFrameElement && host.contains(active)) {
+          active.blur();
+          host.focus({ preventScroll: true });
+        }
+      }, 0);
+    };
+    window.addEventListener('blur', handleWindowBlur);
+
     let cancelled = false;
     let player: YouTubePlayer | null = null;
     let adapter: PlayerAdapter | null = null;
@@ -522,6 +535,7 @@ export function MediaPlayer({
 
     return () => {
       cancelled = true;
+      window.removeEventListener('blur', handleWindowBlur);
       callbacksRef.current.onAdapterChange?.(null);
       adapter?.dispose();
       player?.destroy();
@@ -549,7 +563,7 @@ export function MediaPlayer({
   if (kind === 'youtube' && videoId) {
     return (
       <div className="paroli-media" ref={containerRef} data-media-kind="youtube">
-        <div ref={youtubeHostRef} className="paroli-youtube" />
+        <div ref={youtubeHostRef} className="paroli-youtube" tabIndex={-1} />
         {overlay}
       </div>
     );

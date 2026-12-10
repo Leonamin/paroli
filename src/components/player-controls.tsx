@@ -27,6 +27,8 @@ export interface PlayerControlsProps {
    * 재생 전에는 poster 로 덮고, 일시정지 중에는 위아래 띠로 덮는다. 둘 다 누르기를 막지 않는다.
    */
   coverYouTubeChrome?: boolean;
+  /** 사용자가 멈춘 상태(일시정지·끝남)인지. 버퍼링 중에는 덮지 않아 깜빡이지 않는다. */
+  stopped?: boolean;
   poster?: string | null;
   segments: readonly Segment[];
   offsetMs: number;
@@ -56,6 +58,7 @@ export function PlayerControls({
   started,
   passThroughUntilStarted,
   coverYouTubeChrome = false,
+  stopped = false,
   poster = null,
   segments,
   offsetMs,
@@ -167,8 +170,14 @@ export function PlayerControls({
       onPointerDown={wake}
       onFocusCapture={wake}
     >
-      {coverYouTubeChrome && !started ? (
-        <div className="player-poster" data-testid="player-poster" aria-hidden="true">
+      {/* 재생 전과 일시정지 중에는 YouTube 의 제목·로고·추천 영상이 영상 전체를 덮으므로 포스터로 가린다. */}
+      {coverYouTubeChrome && (!started || stopped) ? (
+        <div
+          className="player-poster"
+          data-testid="player-poster"
+          data-paused={started ? 'true' : 'false'}
+          aria-hidden="true"
+        >
           {poster && !posterFailed ? (
             // eslint-disable-next-line @next/next/no-img-element -- 외부 썸네일 한 장, 최적화 대상 아님
             <img src={poster} alt="" onError={() => setPosterFailed(true)} />
@@ -179,9 +188,6 @@ export function PlayerControls({
             </svg>
           </span>
         </div>
-      ) : null}
-      {coverYouTubeChrome && started && !playing ? (
-        <div className="player-chrome-mask" data-testid="player-chrome-mask" aria-hidden="true" />
       ) : null}
 
       <button

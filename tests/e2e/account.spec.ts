@@ -239,7 +239,7 @@ test.describe('학습 화면 배치', () => {
     expect(jumpBox!.y + jumpBox!.height).toBeLessThanOrEqual(playBox!.y);
   });
 
-  test('PC: 조작부가 영상 바로 아래에 붙고 자막은 오른쪽을 채운다', async ({ page }) => {
+  test('PC: 조작부는 모바일처럼 화면 맨 아래 고정 바에 있고 자막은 오른쪽을 채운다', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
     await page.getByTestId('start-sample').click();
@@ -249,9 +249,41 @@ test.describe('학습 화면 배치', () => {
     const controls = await page.getByTestId('controls').boundingBox();
     const reader = await page.locator('.study-reader').boundingBox();
     expect(media && controls && reader).toBeTruthy();
-    expect(controls!.y - (media!.y + media!.height)).toBeLessThan(80);
-    expect(controls!.x + controls!.width).toBeLessThanOrEqual(reader!.x);
-    expect(reader!.height).toBeGreaterThan(500);
+    expect(controls!.y + controls!.height).toBeGreaterThan(790);
+    expect(controls!.y).toBeGreaterThanOrEqual(reader!.y + reader!.height - 1);
+    expect(reader!.x).toBeGreaterThan(media!.x + media!.width);
+    expect(reader!.height).toBeGreaterThan(400);
+  });
+
+  test('PC: 키보드로 재생·문장 이동·다시 듣기·반복을 조작한다', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/');
+    await page.getByTestId('start-sample').click();
+    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_FIRST);
+    await page.locator('body').click({ position: { x: 5, y: 400 } });
+
+    const paused = () => page.locator('video').evaluate((element) => (element as HTMLVideoElement).paused);
+    await page.keyboard.press('Space');
+    await expect.poll(paused).toBe(false);
+    await page.keyboard.press('Space');
+    await expect.poll(paused).toBe(true);
+
+    await page.keyboard.press('d');
+    await expect(page.getByTestId('current-sentence')).toContainText('I make coffee');
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByTestId('current-sentence')).toContainText('Every small pause');
+    await page.keyboard.press('a');
+    await expect(page.getByTestId('current-sentence')).toContainText('I make coffee');
+
+    await page.keyboard.press('r');
+    await expect(page.getByTestId('repeat-toggle')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('r');
+    await expect(page.getByTestId('repeat-toggle')).toHaveAttribute('aria-pressed', 'false');
+
+    // 설정 시트가 열려 있으면 단축키는 동작하지 않는다.
+    await page.getByTestId('open-settings').click();
+    await page.keyboard.press('d');
+    await expect(page.getByTestId('current-sentence')).toContainText('I make coffee');
   });
 
   test('YouTube 는 첫 재생 전에 포스터로 재생기 화면 요소를 덮는다', async ({ page }) => {
@@ -294,6 +326,7 @@ test.describe('학습 화면 배치', () => {
     await page.getByTestId('play-toggle').click();
     await expect(page.getByTestId('player-poster')).toHaveCount(0);
     await page.getByTestId('play-toggle').click();
-    await expect(page.getByTestId('player-chrome-mask')).toBeVisible();
+    // 일시정지 중에도 추천 영상이 화면을 덮으므로 포스터로 다시 가린다.
+    await expect(page.getByTestId('player-poster')).toHaveAttribute('data-paused', 'true');
   });
 });
