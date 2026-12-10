@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 
 import { StudyPlayer } from '@/components/study-player';
 import { Alert, AppTabBar, LinkButton } from '@/components/ui';
-import { getItem, type LibraryItem } from '@/lib/library';
+import { getItem, onRemoteChange, type LibraryItem } from '@/lib/library';
 
 export default function WatchPage() {
   const params = useParams<{ id: string }>();
@@ -31,22 +31,32 @@ export default function WatchPage() {
       return;
     }
 
-    getItem(id)
-      .then((loaded) => {
-        if (cancelled) return;
-        if (!loaded) {
-          setStatus('missing');
-          return;
-        }
-        setItem(loaded);
-        setStatus('ready');
-      })
-      .catch(() => {
-        if (!cancelled) setStatus('error');
-      });
+    let found = false;
+    const load = () =>
+      getItem(id)
+        .then((loaded) => {
+          if (cancelled || found) return;
+          if (!loaded) {
+            setStatus('missing');
+            return;
+          }
+          found = true;
+          setItem(loaded);
+          setStatus('ready');
+        })
+        .catch(() => {
+          if (!cancelled) setStatus('error');
+        });
+
+    void load();
+    // 새 기기에서 링크로 열었으면 첫 동기화가 끝난 뒤 항목이 생긴다. 학습 중에는 다시 읽지 않는다.
+    const unsubscribe = onRemoteChange(() => {
+      if (!found) void load();
+    });
 
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [id]);
 

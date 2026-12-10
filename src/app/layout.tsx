@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 
 import { PwaRegistration } from '@/components/pwa-registration';
+import { SyncBoot } from '@/components/sync-boot';
 
 import './globals.css';
 
@@ -42,6 +43,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         {children}
         <PwaRegistration />
+        <SyncBoot />
       </body>
     </html>
   );

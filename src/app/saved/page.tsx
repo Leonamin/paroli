@@ -16,6 +16,7 @@ import type { Segment } from '@/lib/captions';
 import {
   countDueReviews,
   listItems,
+  onRemoteChange,
   reviewSavedExpression,
   toggleSaved,
   type LibraryItem,
@@ -273,7 +274,9 @@ export default function SavedPage() {
 
   useEffect(() => {
     void load();
+    const unsubscribe = onRemoteChange(() => void load());
     return () => {
+      unsubscribe();
       if (wrongTimerRef.current !== null) window.clearTimeout(wrongTimerRef.current);
     };
   }, [load]);

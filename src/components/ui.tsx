@@ -11,6 +11,7 @@ import Link from 'next/link';
 import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 
 import { countDueReviews, listItems } from '@/lib/library';
+import { subscribeSyncStatus, type SyncStatus } from '@/lib/sync-client';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
 
@@ -186,7 +187,34 @@ export function Timecode({ ms }: { ms: number }) {
   return <span className="timecode">{formatTimecode(ms)}</span>;
 }
 
-export type AppSection = 'library' | 'add' | 'saved' | 'watch';
+export type AppSection = 'library' | 'add' | 'saved' | 'watch' | 'account';
+
+/** 머리 오른쪽의 계정 링크. 로그인하면 아이디, 동기화에 문제가 있으면 그 상태를 보여 준다. */
+function AccountLink({ section }: { section?: AppSection }) {
+  const [sync, setSync] = useState<SyncStatus | null>(null);
+
+  useEffect(() => subscribeSyncStatus(setSync), []);
+
+  const label = !sync?.user
+    ? '로그인'
+    : sync.phase === 'error'
+      ? '동기화 안 됨'
+      : sync.phase === 'offline'
+        ? '오프라인'
+        : sync.user.username;
+
+  return (
+    <NavLink
+      className="app-account-link"
+      href="/account"
+      data-testid="account-link"
+      data-sync-phase={sync?.phase ?? 'signed-out'}
+      aria-current={section === 'account' ? 'page' : undefined}
+    >
+      {label}
+    </NavLink>
+  );
+}
 
 /**
  * 화면 상단 머리 & 하단 앱 탭바.
@@ -321,6 +349,7 @@ export function AppHeader({
             <span className="brand-dot" aria-hidden="true" />
             <span>Paroli</span>
           </NavLink>
+          <AccountLink section={section} />
         </div>
       </header>
       {section !== 'watch' ? <AppTabBar section={section} dueCount={dueCount} /> : null}

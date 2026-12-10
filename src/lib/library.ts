@@ -17,6 +17,39 @@ import type { Cue, Segment } from './captions';
 import type { CaptionSource, FileIdentity, MediaSource } from './sources';
 import { computeNextSrs, isExpressionDue, type SrsRating } from './srs';
 
+/* ------------------------------------------------------------------ */
+/* 변경 알림: 동기화가 보낼 항목을 알 수 있게 한다.                         */
+/* ------------------------------------------------------------------ */
+
+export type LocalChange = { id: string; deletedAt: number | null };
+const changeListeners = new Set<(change: LocalChange) => void>();
+
+/** 이 기기에서 항목을 만들거나 고치거나 지울 때 호출된다. 동기화로 받은 변경은 알리지 않는다. */
+export function onLocalChange(listener: (change: LocalChange) => void): () => void {
+  changeListeners.add(listener);
+  return () => {
+    changeListeners.delete(listener);
+  };
+}
+
+function notifyChange(change: LocalChange): void {
+  for (const listener of changeListeners) listener(change);
+}
+
+/** 화면이 동기화로 바뀐 보관함을 다시 읽을 수 있게 알린다. */
+const remoteListeners = new Set<() => void>();
+
+export function onRemoteChange(listener: () => void): () => void {
+  remoteListeners.add(listener);
+  return () => {
+    remoteListeners.delete(listener);
+  };
+}
+
+export function notifyRemoteChange(): void {
+  for (const listener of remoteListeners) listener();
+}
+
 export interface SavedExpression {
   segmentId: string;
   /** 처음 저장한 표기 그대로. 목록 표시에 사용한다. */
@@ -56,6 +89,12 @@ export interface LibraryItem {
   /** 예전 항목에는 없다. 항상 `item.segmentNotes ?? {}` 로 읽는다. */
   segmentNotes?: Record<string, SegmentNotes>;
   createdAt: number;
+  /** 마지막으로 바꾼 시각. 동기화 병합에 쓴다. 예전 항목에는 없다. */
+  updatedAt?: number;
+  progressUpdatedAt?: number;
+  offsetUpdatedAt?: number;
+  /** 저장을 해제한 표현과 해제 시각. 다른 기기의 사본이 되살리지 않게 한다. */
+  removedExpressions?: Record<string, number>;
 }
 
 export interface NewItemInput {
@@ -150,6 +189,7 @@ export async function createItem(input: NewItemInput): Promise<LibraryItem> {
     savedExpressions: [],
     segmentNotes: {},
     createdAt: Date.now(),
+    updatedAt: Date.now(),
   };
 
   const database = await openDatabase();
@@ -157,6 +197,7 @@ export async function createItem(input: NewItemInput): Promise<LibraryItem> {
   transaction.objectStore(STORE_NAME).add(item);
   await transactionDone(transaction);
 
+  notifyChange({ id: item.id, deletedAt: null });
   return item;
 }
 
@@ -196,9 +237,11 @@ async function updateItem(
   }
 
   const updated = mutate(existing) ?? existing;
+  updated.updatedAt = Math.max(Date.now(), (updated.updatedAt ?? 0) + 1);
   store.put(updated);
   await transactionDone(transaction);
 
+  notifyChange({ id, deletedAt: null });
   return updated;
 }
 
@@ -209,6 +252,7 @@ export async function setProgress(id: string, progressMs: number): Promise<Libra
 
   return updateItem(id, (item) => {
     item.progressMs = Math.round(progressMs);
+    item.progressUpdatedAt = Date.now();
   });
 }
 
@@ -219,6 +263,7 @@ export async function setOffset(id: string, offsetMs: number): Promise<LibraryIt
 
   return updateItem(id, (item) => {
     item.offsetMs = Math.round(offsetMs);
+    item.offsetUpdatedAt = Date.now();
   });
 }
 
@@ -241,6 +286,10 @@ export async function toggleSaved(
 
     if (existingIndex >= 0) {
       item.savedExpressions = item.savedExpressions.filter((_, index) => index !== existingIndex);
+      item.removedExpressions = {
+        ...(item.removedExpressions ?? {}),
+        [`${segmentId}\u0000${key}`]: Date.now(),
+      };
       saved = false;
       return;
     }
@@ -397,6 +446,36 @@ export async function setMeaning(
 }
 
 export async function deleteItem(id: string): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction(STORE_NAME, 'readwrite');
+  transaction.objectStore(STORE_NAME).delete(id);
+  await transactionDone(transaction);
+
+  notifyChange({ id, deletedAt: Date.now() });
+}
+
+/**
+ * 동기화로 받은 항목을 이 기기의 사본과 합쳐 저장하고 합친 결과를 돌려준다. 변경 알림은 보내지 않는다.
+ * merge 는 같은 트랜잭션 안에서 현재 사본을 읽어 호출하므로, 그사이 로컬 저장을 덮지 않는다.
+ */
+export async function applyRemoteItem(
+  remote: LibraryItem,
+  merge: (local: LibraryItem, remote: LibraryItem) => LibraryItem,
+): Promise<LibraryItem> {
+  const database = await openDatabase();
+  const transaction = database.transaction(STORE_NAME, 'readwrite');
+  const store = transaction.objectStore(STORE_NAME);
+  const existing = await requestResult<LibraryItem | undefined>(store.get(remote.id));
+
+  const next = existing ? merge(existing, remote) : remote;
+  store.put(next);
+  await transactionDone(transaction);
+
+  return next;
+}
+
+/** 다른 기기에서 지운 항목을 이 기기에서도 지운다. 변경 알림은 보내지 않는다. */
+export async function applyRemoteDelete(id: string): Promise<void> {
   const database = await openDatabase();
   const transaction = database.transaction(STORE_NAME, 'readwrite');
   transaction.objectStore(STORE_NAME).delete(id);

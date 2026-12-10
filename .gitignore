@@ -23,3 +23,6 @@ blob-report/
 # os / editor
 .DS_Store
 *.log
+
+# server data (accounts, synced items, downloaded videos)
+.data/

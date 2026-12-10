@@ -9,7 +9,13 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AppHeader, Alert, Button, LinkButton, NavLink, Timecode } from '@/components/ui';
-import { countDueReviews, deleteItem, listItems, type LibraryItem } from '@/lib/library';
+import {
+  countDueReviews,
+  deleteItem,
+  listItems,
+  onRemoteChange,
+  type LibraryItem,
+} from '@/lib/library';
 import { ensureSampleItem } from '@/lib/sample';
 
 function practicedCount(item: LibraryItem): number {
@@ -42,6 +48,7 @@ export default function LibraryPage() {
 
   useEffect(() => {
     void load();
+    return onRemoteChange(() => void load());
   }, [load]);
 
   async function startSample() {
