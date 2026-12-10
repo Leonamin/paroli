@@ -8,7 +8,7 @@
  * - 두 경우 모두 PlayerAdapter 의 밀리초 계약으로 감싸 학습 UI 에 넘긴다.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 
 import {
   clampSeek,
@@ -359,6 +359,12 @@ export interface MediaPlayerProps {
   source: MediaSource | null;
   /** 로컬 재생에 쓸 파일. 없으면 재선택 안내를 화면에서 처리한다. */
   file?: File | null;
+  /** 서버에 받아 둔 영상 주소. 있으면 YouTube 대신 이 파일을 <video> 로 재생한다. */
+  streamUrl?: string | null;
+  /** 영상 위에 겹칠 자체 컨트롤. 전체 화면에서도 함께 보이도록 같은 상자 안에 둔다. */
+  overlay?: ReactNode;
+  /** 전체 화면 대상. 컨트롤이 requestFullscreen 을 부를 때 쓴다. */
+  containerRef?: RefObject<HTMLDivElement | null>;
   /** 처음 위치(ms). 복원 후에는 자동 재생하지 않는다. */
   startAtMs?: number;
   onAdapterChange?: (adapter: PlayerAdapter | null) => void;
@@ -368,6 +374,9 @@ export interface MediaPlayerProps {
 export function MediaPlayer({
   source,
   file = null,
+  streamUrl = null,
+  overlay = null,
+  containerRef,
   startAtMs = 0,
   onAdapterChange,
   onError,
@@ -380,16 +389,20 @@ export function MediaPlayer({
   startAtRef.current = startAtMs;
   callbacksRef.current = { onAdapterChange, onError };
 
-  const kind = source?.kind ?? null;
+  const sourceKind = source?.kind ?? null;
+  // 서버에 받은 YouTube 영상은 로컬 파일과 같은 <video> 경로로 재생한다.
+  const kind = sourceKind === 'youtube' && streamUrl ? 'stream' : sourceKind;
   const videoId = source?.kind === 'youtube' ? source.videoId : null;
 
   useEffect(() => {
-    if (kind !== 'local') return;
+    if (kind !== 'local' && kind !== 'stream') return;
     const video = videoRef.current;
-    if (!video || !file) return;
+    if (!video) return;
+    if (kind === 'local' && !file) return;
+    if (kind === 'stream' && !streamUrl) return;
 
-    const objectUrl = URL.createObjectURL(file);
-    video.src = objectUrl;
+    const objectUrl = kind === 'local' && file ? URL.createObjectURL(file) : null;
+    video.src = objectUrl ?? streamUrl ?? '';
 
     const handleMetadata = () => {
       const startMs = startAtRef.current;
@@ -412,11 +425,11 @@ export function MediaPlayer({
       video.removeEventListener('error', handleError);
       callbacksRef.current.onAdapterChange?.(null);
       adapter.dispose();
-      URL.revokeObjectURL(objectUrl);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
       video.removeAttribute('src');
       video.load();
     };
-  }, [kind, file]);
+  }, [kind, file, streamUrl]);
 
   useEffect(() => {
     if (kind !== 'youtube' || !videoId) return;
@@ -438,7 +451,16 @@ export function MediaPlayer({
         player = new YT.Player(mount, {
           videoId,
           host: 'https://www.youtube-nocookie.com',
-          playerVars: { playsinline: 1, rel: 0, cc_load_policy: 0, iv_load_policy: 3 },
+          // 기본 컨트롤·키보드·전체 화면을 끄고 Paroli 컨트롤로만 조작한다.
+          playerVars: {
+            playsinline: 1,
+            rel: 0,
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
+            cc_load_policy: 0,
+            iv_load_policy: 3,
+          },
           events: {
             onReady: () => {
               if (cancelled || !player) return;
@@ -481,27 +503,28 @@ export function MediaPlayer({
     };
   }, [kind, videoId]);
 
-  if (kind === 'local') {
-    if (!file) return null;
+  if (kind === 'local' || kind === 'stream') {
+    if (kind === 'local' && !file) return null;
 
     return (
-      <div className="paroli-media">
+      <div className="paroli-media" ref={containerRef} data-media-kind={kind}>
         <video
           ref={videoRef}
           className="paroli-video"
           playsInline
           preload="metadata"
-          controls
           aria-label="학습 중인 영상"
         />
+        {overlay}
       </div>
     );
   }
 
   if (kind === 'youtube' && videoId) {
     return (
-      <div className="paroli-media">
+      <div className="paroli-media" ref={containerRef} data-media-kind="youtube">
         <div ref={youtubeHostRef} className="paroli-youtube" />
+        {overlay}
       </div>
     );
   }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   activeSegment,
+  displaySegment,
   createPlaybackEngine,
   type PlayerAdapter,
   type PlayerSnapshot,
@@ -338,5 +339,19 @@ describe('연속 탐색', () => {
     expect(device.adapter.currentTimeMs()).toBe(12_000);
 
     engine.dispose();
+  });
+});
+
+describe('displaySegment', () => {
+  const segments = [segment('a', 0, 2000), segment('b', 3000, 5000)];
+
+  it('구간 사이와 마지막 뒤에서는 바로 앞 구간을 유지한다', () => {
+    expect(displaySegment(segments, 1000, 0)?.id).toBe('a');
+    expect(displaySegment(segments, 2500, 0)?.id).toBe('a');
+    expect(displaySegment(segments, 9000, 0)?.id).toBe('b');
+  });
+
+  it('첫 구간 전에는 없다', () => {
+    expect(displaySegment([segment('late', 1000, 2000)], 500, 0)).toBeNull();
   });
 });

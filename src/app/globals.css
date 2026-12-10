@@ -44,6 +44,10 @@
   --warning: #8a5600;
   --warning-soft: #fff7e6;
 
+  --media-bg: #000000;
+  --media-scrim: rgba(0, 0, 0, 0.62);
+  --on-media: #ffffff;
+  --on-media-soft: rgba(255, 255, 255, 0.35);
   --level-basic: #2f8f86;
   --level-intermediate: #a9d93f;
   --level-advanced: #c98a2e;
@@ -218,6 +222,33 @@ p {
   max-width: var(--page-max);
   margin: 0 auto;
   padding: var(--space-1) var(--page-pad);
+}
+
+.app-account-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 var(--space-3);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.app-account-link:hover,
+.app-account-link[aria-current='page'] {
+  color: var(--text);
+  background: var(--bg-subtle);
+}
+
+.app-account-link[data-sync-phase='error'] {
+  color: var(--error);
+}
+
+.app-account-link:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .app-brand {
@@ -544,6 +575,7 @@ p {
 
 input[type='url'],
 input[type='text'],
+input[type='password'],
 input[type='file'],
 select,
 textarea {
@@ -1482,17 +1514,192 @@ textarea {
 }
 
 .paroli-media {
+  position: relative;
   overflow: hidden;
   border-radius: var(--radius-md);
-  background: #000;
+  background: var(--media-bg);
   box-shadow: var(--shadow-card);
+}
+
+.paroli-media:fullscreen {
+  display: flex;
+  align-items: center;
+  border-radius: 0;
+}
+
+.paroli-media:fullscreen .paroli-video,
+.paroli-media:fullscreen .paroli-youtube {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+}
+
+/* 자체 컨트롤 */
+.player-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.player-tap {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.player-caption {
+  position: relative;
+  max-width: min(90%, 900px);
+  margin: 0 auto var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--media-scrim);
+  color: var(--on-media);
+  font-size: clamp(18px, 2.6vw, 30px);
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+}
+
+.player-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-2) var(--space-1);
+  background: linear-gradient(to top, var(--media-scrim), transparent);
+  color: var(--on-media);
+  pointer-events: auto;
+  opacity: 1;
+  transition: opacity var(--motion-base) var(--ease-out);
+}
+
+.player-overlay[data-controls='hidden'] .player-bar {
+  opacity: 0;
+}
+
+.player-overlay[data-controls='hidden'] .player-caption {
+  transform: translateY(var(--space-8));
+}
+
+.player-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.player-button svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.player-button svg[fill='none'] {
+  fill: none;
+}
+
+.player-button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.player-seek:has(.player-seek-input:focus-visible) .player-seek-track {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.player-time {
+  flex: none;
+  min-width: 38px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.player-seek {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+}
+
+.player-seek-track {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--on-media-soft);
+  transform: translateY(-50%);
+}
+
+.player-seek-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--on-media-soft);
+}
+
+.player-seek-mark.is-active {
+  background: var(--accent-hover);
+}
+
+.player-seek-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform: scaleX(var(--seek-ratio, 0));
+  transform-origin: left center;
+}
+
+.player-seek-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.media-source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-bar {
+    transition: none;
+  }
+
+  .player-overlay[data-controls='hidden'] .player-caption {
+    transform: none;
+  }
 }
 
 .paroli-video {
   display: block;
   width: 100%;
   max-height: 204px;
-  background: #000;
+  background: var(--media-bg);
 }
 
 .paroli-youtube {
@@ -2702,4 +2909,35 @@ textarea {
   .practice-chip:active:not(:disabled) {
     scale: 1;
   }
+}
+
+/* ---------------------------------------------------------------- */
+/* 계정 (/account)                                                   */
+/* ---------------------------------------------------------------- */
+
+.account-page {
+  display: grid;
+  gap: var(--space-5);
+  max-width: 460px;
+}
+
+.account-card {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.account-name {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.account-sync-line {
+  color: var(--muted);
+  font-size: 14px;
 }

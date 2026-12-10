@@ -163,6 +163,26 @@ export function activeSegment(
   return best;
 }
 
+/**
+ * 화면에 보여 줄 문장. 구간 안이면 그 구간, 구간 사이·마지막 뒤에서는 바로 앞에 시작한 구간을 유지한다.
+ * 첫 구간 전에는 null 이다.
+ */
+export function displaySegment(
+  segments: readonly Segment[],
+  timeMs: number,
+  offsetMs: number,
+): Segment | null {
+  const inside = activeSegment(segments, timeMs, offsetMs);
+  if (inside) return inside;
+
+  let previous: Segment | null = null;
+  for (const segment of segments) {
+    const { startMs } = segmentWindow(segment, offsetMs);
+    if (startMs <= timeMs && (!previous || segment.startMs > previous.startMs)) previous = segment;
+  }
+  return previous;
+}
+
 /** 보정값을 ±10초 범위의 100ms 단위로 맞춘다. */
 export function clampOffset(offsetMs: number): number {
   if (!Number.isFinite(offsetMs)) return 0;

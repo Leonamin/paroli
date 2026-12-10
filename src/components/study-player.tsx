@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 
 import { BottomSheet } from '@/components/bottom-sheet';
 import { MediaPlayer } from '@/components/media-player';
+import { PlayerControls } from '@/components/player-controls';
 import { PracticeSheet } from '@/components/practice-sheet';
 import {
   StudyReader,
@@ -37,7 +38,7 @@ import {
   type SegmentNotes,
 } from '@/lib/library';
 import {
-  activeSegment,
+  displaySegment,
   createPlaybackEngine,
   OFFSET_STEP_MS,
   type PlaybackEngine,
@@ -50,7 +51,9 @@ import {
   sampleExpression,
   sampleTranslation,
 } from '@/lib/sample';
+import { serverVideoUrl, useServerVideo } from '@/lib/server-video';
 import { tokenizeWithOffsets } from '@/lib/srs';
+import { subscribeSyncStatus } from '@/lib/sync-client';
 import {
   buildReadingBlocks,
   expandSelectionToParagraphs,
@@ -220,6 +223,12 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rangeMoreOpen, setRangeMoreOpen] = useState(false);
   const [rangeDraft, setRangeDraft] = useState<RangeDraft | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+  const [streamUrl, setStreamUrl] = useState<string | null>(null);
+  const [mediaStartMs, setMediaStartMs] = useState(item.progressMs);
+  const [hasStarted, setHasStarted] = useState(false);
+  const mediaContainerRef = useRef<HTMLDivElement | null>(null);
+  const autoStreamCheckedRef = useRef(false);
   const [confirmedRange, setConfirmedRange] = useState<ConfirmedRange | null>(null);
 
   const offsetRef = useRef(item.offsetMs);
@@ -285,6 +294,36 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     };
   }, [adapter]);
 
+  useEffect(
+    () => subscribeSyncStatus((next) => setSignedIn(Boolean(next.user))),
+    [],
+  );
+
+  const youtubeId = item.media.kind === 'youtube' ? item.media.videoId : null;
+  const serverVideo = useServerVideo(youtubeId, signedIn);
+
+  /* 처음 열 때 이미 서버에 받아 둔 영상이면 그 파일로 재생한다. 재생 중에는 바꾸지 않는다. */
+  useEffect(() => {
+    if (autoStreamCheckedRef.current || !serverVideo.checked || !youtubeId) return;
+    autoStreamCheckedRef.current = true;
+    if (serverVideo.video?.status === 'ready') setStreamUrl(serverVideoUrl(youtubeId));
+  }, [serverVideo.checked, serverVideo.video, youtubeId]);
+
+  function switchToServerVideo() {
+    if (!youtubeId) return;
+    setMediaStartMs(playback?.timeMs ?? item.progressMs);
+    setHasStarted(false);
+    setStreamUrl(serverVideoUrl(youtubeId));
+  }
+
+  useEffect(() => {
+    setHasStarted(false);
+  }, [adapter]);
+
+  useEffect(() => {
+    if (playback?.status === 'playing') setHasStarted(true);
+  }, [playback?.status]);
+
   /* 진행 위치 저장: 재생 중 2초 간격, 재생이 멈출 때 즉시. */
   useEffect(() => {
     if (!playback) return;
@@ -349,7 +388,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
   const offsetMs = playback?.offsetMs ?? item.offsetMs;
   const timeMs = playback?.timeMs ?? item.progressMs;
   const active = useMemo(
-    () => activeSegment(item.segments, timeMs, offsetMs),
+    () => displaySegment(item.segments, timeMs, offsetMs),
     [item.segments, timeMs, offsetMs],
   );
   const selected = useMemo(
@@ -473,6 +512,14 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
 
   function cancelResync() {
     resyncRef.current = null;
+  }
+
+  /** 재생바로 옮기면 고른 문장 고정을 풀고 새 위치를 따라간다. */
+  function seekFromBar(timeMs: number) {
+    cancelResync();
+    setSelectedSegmentId(null);
+    setFollow(true);
+    void engine?.seekTo(timeMs);
   }
 
   /** 목록만 현재 위치로 스크롤한다. 재생 시계는 건드리지 않는다. */
@@ -1275,10 +1322,60 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
           <MediaPlayer
             source={item.media}
             file={file}
-            startAtMs={item.progressMs}
+            streamUrl={streamUrl}
+            containerRef={mediaContainerRef}
+            startAtMs={mediaStartMs}
             onAdapterChange={handleAdapterChange}
             onError={setMediaError}
+            overlay={
+              adapter ? (
+                <PlayerControls
+                  timeMs={timeMs}
+                  durationMs={playback?.durationMs ?? 0}
+                  playing={isPlaying}
+                  started={hasStarted}
+                  passThroughUntilStarted={item.media.kind === 'youtube' && !streamUrl}
+                  segments={item.segments}
+                  offsetMs={offsetMs}
+                  activeSegmentId={active?.id ?? null}
+                  caption={active?.text ?? null}
+                  containerRef={mediaContainerRef}
+                  onTogglePlay={() => void togglePlay()}
+                  onSeek={seekFromBar}
+                />
+              ) : null
+            }
           />
+
+          {youtubeId && signedIn ? (
+            <div className="media-source-row" data-testid="server-video">
+              {streamUrl ? (
+                <span>서버에 저장한 영상으로 재생 중</span>
+              ) : serverVideo.video?.status === 'ready' ? (
+                <Button data-testid="server-video-play" onClick={switchToServerVideo}>
+                  저장한 영상으로 보기
+                </Button>
+              ) : serverVideo.video?.status === 'queued' ? (
+                <span>저장 대기 중</span>
+              ) : serverVideo.video?.status === 'downloading' ? (
+                <span data-testid="server-video-progress">서버에 저장 중 {serverVideo.video.progress}%</span>
+              ) : (
+                <>
+                  <Button
+                    data-testid="server-video-request"
+                    onClick={() => void serverVideo.request()}
+                    disabled={!serverVideo.checked}
+                  >
+                    {serverVideo.video?.status === 'failed' ? '다시 저장' : '서버에 저장'}
+                  </Button>
+                  {serverVideo.video?.status === 'failed' && serverVideo.video.error ? (
+                    <span>{serverVideo.video.error}</span>
+                  ) : null}
+                </>
+              )}
+              {serverVideo.error ? <span>{serverVideo.error}</span> : null}
+            </div>
+          ) : null}
         </div>
 
         {item.segments.length > 0 ? (

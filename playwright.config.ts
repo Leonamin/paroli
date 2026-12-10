@@ -1,8 +1,12 @@
+import path from 'node:path';
+
 import { defineConfig, devices } from '@playwright/test';
 
 const isProd = process.env.PAROLI_E2E_PROD === '1';
 const port = isProd ? 3100 : 3200;
 const baseURL = `http://127.0.0.1:${port}`;
+// 계정·동기화·다운로드 테스트는 실행마다 빈 서버 저장소에서 시작한다.
+const e2eDataDir = path.join(process.cwd(), 'test-results', `server-data-${Date.now()}`);
 
 /**
  * 기본 실행(`pnpm e2e`)은 개발 서버에서 학습 흐름 테스트만 돌린다.
@@ -10,7 +14,7 @@ const baseURL = `http://127.0.0.1:${port}`;
  */
 export default defineConfig({
   testDir: 'tests/e2e',
-  testMatch: isProd ? ['**/*.spec.ts'] : ['**/study.spec.ts'],
+  testMatch: isProd ? ['**/*.spec.ts'] : ['**/study.spec.ts', '**/account.spec.ts'],
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -52,6 +56,11 @@ export default defineConfig({
       GOOGLE_GENERATIVE_AI_API_KEY: '',
       // 로컬 .env 에 키가 있어도 E2E 는 실제 TranscriptAPI 를 부르지 않는다.
       TRANSCRIPTAPI_API_KEY: '',
+      PAROLI_DATA_DIR: e2eDataDir,
+      PAROLI_INVITE_CODE: 'e2e-invite',
+      // 실제 YouTube 대신 샘플 영상을 복사하는 대역을 쓴다.
+      PAROLI_YTDLP_PATH: path.join(process.cwd(), 'tests', 'fixtures', 'fake-yt-dlp.mjs'),
+      PAROLI_FAKE_VIDEO: path.join(process.cwd(), 'public', 'sample', 'intro.mp4'),
     },
   },
 });
