@@ -76,7 +76,7 @@ export default function WatchPage() {
             <section className="empty">
               <h1 className="page-title">영상을 찾지 못했습니다</h1>
               <p className="muted">
-                저장 기록이 지워졌거나 다른 기기에서 만든 항목입니다. 보관함에서 다시 골라 주세요.
+                기록이 지워졌거나 다른 기기에서 만든 항목입니다.
               </p>
               <div className="button-row">
                 <LinkButton href="/" variant="primary">

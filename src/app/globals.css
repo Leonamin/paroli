@@ -240,12 +240,6 @@ p {
   box-shadow: 0 0 0 2px rgba(17, 22, 19, 0.08);
 }
 
-.app-header-tagline {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
 .app-tabbar {
   position: fixed;
   right: 0;
@@ -658,10 +652,6 @@ textarea {
   margin-top: var(--space-4);
 }
 
-.add-intro {
-  max-width: 58ch;
-}
-
 .step {
   display: grid;
   gap: var(--space-2);
@@ -919,7 +909,7 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1) var(--space-3);
   font-size: 13px;
   color: var(--muted);
 }
@@ -995,7 +985,7 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1) var(--space-3);
   font-size: 13px;
   color: var(--muted);
 }
@@ -1200,8 +1190,22 @@ textarea {
 }
 
 .srs-rating-row .button {
-  padding: 0 var(--space-2);
+  flex-direction: column;
+  gap: 0;
+  padding: var(--space-1) var(--space-2);
   font-size: 13px;
+  line-height: 1.25;
+}
+
+.srs-rating-when {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.saved-due {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .review-done-card {

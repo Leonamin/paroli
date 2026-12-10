@@ -470,7 +470,7 @@ export default function AddPage() {
     <Field
       id="caption-input"
       label="자막 파일"
-      hint="SRT 또는 VTT, 2 MiB 이내. 파일에 적힌 시작·종료 시각을 그대로 씁니다."
+      hint="SRT 또는 VTT, 2 MiB 이내"
     >
       <input
         id="caption-input"
@@ -491,9 +491,6 @@ export default function AddPage() {
 
       <main className="page-body add-page">
         <h1 className="page-title">영상 추가</h1>
-        <p className="muted add-intro">
-          영상은 재생만 하고 원본을 서버에 올리지 않습니다. 자막과 진행 기록만 이 기기에 남습니다.
-        </p>
 
         <form className="add-form" onSubmit={handleSubmit} aria-busy={busy}>
           <section className="step" aria-labelledby="add-step-video">
@@ -537,7 +534,7 @@ export default function AddPage() {
                 label="YouTube 주소"
                 hint={
                   clipboardMessage ??
-                  'watch·shorts·youtu.be 주소를 넣으면 공개 영어 자막을 자동으로 불러옵니다.'
+                  '영어 자막은 자동으로 불러옵니다.'
                 }
               >
                 <div className="url-input-row">
@@ -571,7 +568,7 @@ export default function AddPage() {
               <Field
                 id="video-input"
                 label="영상 파일"
-                hint="MP4 또는 WebM. 이 브라우저가 재생할 수 있는 파일만 열립니다."
+                hint="MP4 또는 WebM"
               >
                 <input
                   key="video-input"
@@ -662,7 +659,7 @@ export default function AddPage() {
                       <Field
                         id="caption-paste"
                         label="시간 포함 스크립트"
-                        hint="각 문장 앞에 0:00처럼 시작 시각을 적습니다. 다음 시각 전까지의 줄을 한 문장으로 합치고, 종료 시각은 다음 시작이나 시작+8초, 마지막은 4초로 추정합니다."
+                        hint="문장마다 앞에 0:00처럼 시작 시각을 적어 주세요. 끝 시각은 자동으로 정합니다."
                       >
                         <textarea
                           id="caption-paste"
@@ -680,12 +677,7 @@ export default function AddPage() {
                       </Field>
                     ) : null}
                   </>
-                ) : (
-                  <p className="field-hint">
-                    공개된 영어 자막을 한 번만 가져옵니다. 실패하면 링크를 남긴 채 직접 넣기로 바꿀 수
-                    있습니다.
-                  </p>
-                )}
+                ) : null}
               </>
             ) : (
               captionFileField

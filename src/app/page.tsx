@@ -95,7 +95,7 @@ export default function LibraryPage() {
             <div className="library-hero-lede">
               <h1 className="page-title library-hero-title">오늘 볼 영상</h1>
               <p className="lead">
-                막히는 문장에서 멈추고, 연습하고, 복습 카드까지 한 번에 이어가세요.
+                막힌 문장은 그 자리에서 다시 듣고 넘어가세요.
               </p>
               <div className="button-row">
                 <Button
@@ -110,17 +110,14 @@ export default function LibraryPage() {
                   영상 추가
                 </LinkButton>
               </div>
-              <p className="muted small">
-                12초짜리 샘플로 듣기·단어 맞추기·복습 루프를 바로 체험할 수 있습니다.
-              </p>
             </div>
 
             <figure className="library-sample-preview" aria-label="샘플 미리보기">
-              <p className="library-sample-title">도시의 아침 · 3문장</p>
+              <p className="library-sample-title">도시의 아침</p>
               <blockquote className="library-sample-line">
                 The city wakes slowly in the morning light.
               </blockquote>
-              <figcaption className="library-sample-meta">자체 제작 샘플 · 12초</figcaption>
+              <figcaption className="library-sample-meta">3문장, 12초</figcaption>
             </figure>
           </section>
         ) : (
@@ -135,8 +132,8 @@ export default function LibraryPage() {
               </span>
               <p className="home-review-title">
                 {dueCount > 0
-                  ? `오늘 복습할 표현 ${dueCount}개가 기다리고 있어요`
-                  : `보관한 ${totalSaved}개 표현을 언제든 다시 볼 수 있어요`}
+                  ? `오늘 복습할 표현 ${dueCount}개`
+                  : `저장한 표현 ${totalSaved}개`}
               </p>
             </div>
             <LinkButton href="/saved" variant={dueCount > 0 ? 'primary' : 'secondary'}>
@@ -155,18 +152,17 @@ export default function LibraryPage() {
               </div>
               <div className="continue-meta">
                 {continueItem.progressMs > 0 ? (
-                  <>
+                  <span>
                     <Timecode ms={continueItem.progressMs} /> 까지 봤어요
-                  </>
+                  </span>
                 ) : (
-                  '아직 재생하지 않았어요'
+                  <span>아직 재생하지 않았어요</span>
                 )}
-                <span> · </span>
                 <span>
                   {practicedCount(continueItem)}/{continueItem.segments.length}문장 연습
                 </span>
                 {continueItem.savedExpressions.length > 0 ? (
-                  <span> · 표현 {continueItem.savedExpressions.length}개</span>
+                  <span>표현 {continueItem.savedExpressions.length}개</span>
                 ) : null}
               </div>
               <div className="progress-track" aria-hidden="true">
@@ -195,15 +191,14 @@ export default function LibraryPage() {
                     >
                       <span className="library-title">{item.title}</span>
                       <span className="library-meta">
-                        {item.captionSource.kind === 'user-file'
-                          ? `내 자막 · ${item.captionSource.label}`
-                          : item.captionSource.label}{' '}
-                        · {done}/{item.segments.length}문장
+                        <span>{item.captionSource.label}</span>
+                        <span>
+                          {done}/{item.segments.length}문장
+                        </span>
                         {item.progressMs > 0 ? (
-                          <>
-                            {' · '}
+                          <span>
                             <Timecode ms={item.progressMs} />
-                          </>
+                          </span>
                         ) : null}
                       </span>
                       {percent > 0 ? (
@@ -249,7 +244,7 @@ export default function LibraryPage() {
         ) : null}
 
         <p className="muted small storage-note">
-          진행 기록과 복습 카드는 이 브라우저에만 남습니다. 영상 원본은 저장하지 않습니다.
+          진행 기록과 복습 카드는 이 브라우저에만 남습니다.
         </p>
       </main>
     </div>

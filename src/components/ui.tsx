@@ -321,7 +321,6 @@ export function AppHeader({
             <span className="brand-dot" aria-hidden="true" />
             <span>Paroli</span>
           </NavLink>
-          <span className="app-header-tagline">듣고 · 익히고 · 복습하기</span>
         </div>
       </header>
       {section !== 'watch' ? <AppTabBar section={section} dueCount={dueCount} /> : null}

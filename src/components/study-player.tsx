@@ -150,8 +150,7 @@ function ConsentPrompt({
       aria-label="AI 전송 확인"
     >
       <p>
-        {description} 현재 문장과 고른 표현만 AI 로 보냅니다. 영상 주소·전체 자막은 보내지
-        않습니다. 한 번 허용하면 이후에는 바로 조회합니다.
+        {description} 현재 문장과 고른 표현만 보냅니다.
       </p>
       <div className="button-row">
         <Button
@@ -691,7 +690,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
         setSheetLoading(false);
         setAiError(
-          payload?.error ?? '표현 설명을 받지 못했습니다. 아래에 직접 뜻을 적어 둘 수 있습니다.',
+          payload?.error ?? '표현 설명을 받지 못했습니다.',
         );
         return;
       }
@@ -1258,7 +1257,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
           {showReselect ? (
             <div className="reselect">
               <p>
-                영상 원본은 저장하지 않습니다. 이어 보려면 같은 파일을 다시 골라 주세요.
+                이어 보려면 같은 파일을 다시 골라 주세요.
               </p>
               <label className="field-label" htmlFor="reselect-video">
                 영상 파일 다시 선택
@@ -1405,7 +1404,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                   {rangePreview
                     ? `${rangePreview.count}개 문장 선택${
                         rangePreview.paragraphCount > 0
-                          ? ` · ${rangePreview.paragraphCount}개 문단`
+                          ? `, 문단 ${rangePreview.paragraphCount}개`
                           : ''
                       }`
                     : '범위를 확인하지 못했습니다'}
@@ -1466,10 +1465,6 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                       </Button>
                     </div>
 
-                    <p className="control-label small">
-                      문단은 의미 단락이 아니라 18초·3구간·900ms 무음 기준으로 묶은 읽기
-                      단위입니다.
-                    </p>
                   </div>
                 ) : null}
               </div>
@@ -1562,8 +1557,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
       <BottomSheet
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        title="재생 · 자막 설정"
-        subtitle="배속, 자막 싱크, 어휘 밑줄을 조절합니다"
+        title="재생 설정"
         testId="settings-sheet"
         motionId="settings-sheet"
       >
@@ -1703,7 +1697,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
       >
         {displayed && displayedTokens.length > 1 ? (
           <div className="token-span-section">
-            <p className="muted small">앞뒤 단어를 눌러 숙어·표현 범위를 넓힐 수 있어요</p>
+            <p className="muted small">앞뒤 단어를 눌러 범위를 넓히세요</p>
             <div className="token-span-picker" role="group" aria-label="표현 범위 확장">
               {displayedTokens.map((entry) => {
                 const selectedToken =
@@ -1739,7 +1733,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
         ) : sheetMeaning ? (
           <p className="explain-meaning">{sheetMeaning}</p>
         ) : (
-          <p className="muted">저장된 뜻이 아직 없습니다. AI 조회나 아래 직접 메모를 남겨 보세요.</p>
+          <p className="muted">저장된 뜻이 없습니다.</p>
         )}
 
         {aiError ? <Alert testId="explain-error">{aiError}</Alert> : null}
@@ -1752,7 +1746,7 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
             id="meaning-memo-input"
             data-testid="meaning-memo-input"
             type="text"
-            placeholder="직접 뜻이나 기억할 메모 적기…"
+            placeholder="뜻이나 메모"
             value={memoDraft}
             onChange={(event) => {
               setMemoDraft(event.target.value);

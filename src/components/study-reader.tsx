@@ -419,7 +419,7 @@ export function StudyReader({
         >
           <span className="range-handle-grip" aria-hidden="true" />
           <span className="range-handle-text">
-            {isStart ? '시작' : '끝'} · {segmentIndex + 1}번째
+            {segmentIndex + 1}번째 문장 {isStart ? '시작' : '끝'}
           </span>
         </button>
       </div>

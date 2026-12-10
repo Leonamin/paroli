@@ -482,8 +482,7 @@ export default function SavedPage() {
           <section className="empty-card">
             <p className="empty-card-title">아직 담은 표현이 없어요</p>
             <p className="muted">
-              영상을 보다가 모르는 단어를 누르거나 ‘문장 연습’을 마친 뒤 핵심 표현을 저장하면,
-              여기에서 빈칸 카드와 원문 클립으로 복습할 수 있습니다.
+              영상에서 단어를 눌러 저장하면 여기서 복습할 수 있어요.
             </p>
             <div className="button-row">
               <LinkButton href="/" variant="primary">
@@ -503,7 +502,7 @@ export default function SavedPage() {
                     {currentCard.item.title}
                     {currentCard.segment ? (
                       <>
-                        {' · '}
+                        {' '}
                         <Timecode ms={currentCard.segment.startMs} />
                       </>
                     ) : null}
@@ -537,7 +536,7 @@ export default function SavedPage() {
                         : maskAnswerHint(currentCard.meaningKo, currentCard.expression.expression)}
                     </p>
                   ) : (
-                    <p className="muted small">뜻 메모가 아직 없습니다. 문맥으로 떠올려 보세요.</p>
+                    <p className="muted small">뜻 메모가 없습니다.</p>
                   )}
 
                   {currentCard.translationKo ? (
@@ -593,14 +592,15 @@ export default function SavedPage() {
                     <p className="review-answer-word">
                       정답: <strong>{currentCard.expression.expression}</strong>
                     </p>
-                    <p className="muted small">얼마나 잘 떠올랐나요? 다음 복습 시기를 정합니다.</p>
+                    <p className="muted small">얼마나 잘 떠올랐나요?</p>
                     <div className="srs-rating-row">
                       <Button
                         data-testid="srs-hard"
                         onClick={() => void handleRate('hard')}
                         disabled={ratingBusy}
                       >
-                        어려움 · 오늘
+                        어려움
+                        <span className="srs-rating-when">오늘</span>
                       </Button>
                       <Button
                         data-testid="srs-good"
@@ -608,14 +608,16 @@ export default function SavedPage() {
                         onClick={() => void handleRate('good')}
                         disabled={ratingBusy}
                       >
-                        알겠음 · 1~3일
+                        알겠음
+                        <span className="srs-rating-when">1~3일 뒤</span>
                       </Button>
                       <Button
                         data-testid="srs-easy"
                         onClick={() => void handleRate('easy')}
                         disabled={ratingBusy}
                       >
-                        완벽 · 3~7일
+                        완벽
+                        <span className="srs-rating-when">3~7일 뒤</span>
                       </Button>
                     </div>
                   </div>
@@ -625,11 +627,8 @@ export default function SavedPage() {
               <div className="review-done-card" data-testid="review-complete">
                 <p className="review-done-title">
                   {sessionMode === 'due'
-                    ? '오늘 예정된 복습을 모두 마쳤어요 ✓'
-                    : '전체 카드 한 바퀴를 마쳤어요 ✓'}
-                </p>
-                <p className="muted small">
-                  영상을 보며 새 표현을 더 모으거나 전체 카드로 자유 복습을 이어갈 수 있습니다.
+                    ? '오늘 복습을 모두 마쳤어요'
+                    : '모든 카드를 한 번씩 봤어요'}
                 </p>
                 <div className="button-row">
                   <Button variant="primary" onClick={startAllReviewSession}>
@@ -689,8 +688,9 @@ export default function SavedPage() {
                         <div className="saved-text-row">
                           <span className="saved-text">{row.expression.expression}</span>
                           <span className={`tier-pill tier-${row.tier}`}>
-                            {TIER_LABEL[row.tier]} · {formatDueBadge(row, now)}
+                            {TIER_LABEL[row.tier]}
                           </span>
+                          <span className="saved-due">{formatDueBadge(row, now)}</span>
                         </div>
                         {row.meaningKo ? (
                           <span className="saved-meaning">{row.meaningKo}</span>
@@ -699,7 +699,7 @@ export default function SavedPage() {
                           {row.item.title}
                           {row.segment ? (
                             <>
-                              {' · '}
+                              {' '}
                               <Timecode ms={row.segment.startMs} />
                             </>
                           ) : null}

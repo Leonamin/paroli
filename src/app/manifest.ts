@@ -6,10 +6,10 @@ import type { MetadataRoute } from 'next';
  */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Paroli — 보다가 막히면, 그 자리에서 다시 듣기',
+    name: 'Paroli',
     short_name: 'Paroli',
     description:
-      '영어 영상을 보다가 막힌 문장을 다시 듣고, 뜻을 확인하고, 보던 곳에서 이어 보는 학습 앱.',
+      '영어 영상을 보다가 막힌 문장을 다시 듣는 학습 앱',
     lang: 'ko',
     start_url: '/',
     scope: '/',

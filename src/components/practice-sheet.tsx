@@ -276,7 +276,7 @@ export function PracticeSheet({
       typeof MediaRecorder === 'undefined'
     ) {
       setRecordError(
-        '이 브라우저에서는 마이크 녹음을 지원하지 않습니다. 원본 듣기로 따라 읽어 보세요.',
+        '이 브라우저는 마이크 녹음을 지원하지 않습니다.',
       );
       return;
     }
@@ -390,7 +390,6 @@ export function PracticeSheet({
       open={open && Boolean(segment)}
       onClose={onClose}
       title="문장 연습"
-      subtitle="듣고 채운 뒤 따라 읽기"
       testId="practice-sheet"
       motionId="practice-sheet"
       headerExtra={
@@ -566,7 +565,7 @@ export function PracticeSheet({
                       onClick={() => void runComparePlayback()}
                       disabled={comparing}
                     >
-                      {comparing ? '비교 재생 중…' : '원본 → 내 녹음 비교'}
+                      {comparing ? '비교 재생 중…' : '원본과 내 녹음 비교'}
                     </Button>
                   </div>
                 ) : null}
@@ -578,7 +577,7 @@ export function PracticeSheet({
                   variant="primary"
                   onClick={markDone}
                 >
-                  이 문장 연습 완료 ✓
+                  연습 완료
                 </Button>
               ) : null}
             </div>
@@ -586,9 +585,9 @@ export function PracticeSheet({
 
           {completed ? (
             <div className="practice-complete-box" data-testid="practice-complete">
-              <p className="practice-complete-title">문장 연습을 마쳤어요 ✓</p>
+              <p className="practice-complete-title">연습을 마쳤어요</p>
               <p className="muted small">
-                복습 카드에 담아 두고 나중에 빈칸 퀴즈로 다시 꺼내 볼 핵심 표현을 골라 보세요.
+                복습할 표현을 골라 담으세요.
               </p>
 
               {suggestions.length > 0 ? (
@@ -604,7 +603,7 @@ export function PracticeSheet({
                         disabled={saved || savingWord === word}
                         onClick={() => void handleSaveSuggestion(word)}
                       >
-                        {saved ? `${word} · 담김 ✓` : `+ ${word}`}
+                        {saved ? `${word} 담김` : `${word} 담기`}
                       </button>
                     );
                   })}

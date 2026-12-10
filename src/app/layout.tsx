@@ -10,9 +10,9 @@ import './globals.css';
  */
 
 export const metadata: Metadata = {
-  title: 'Paroli — 보다가 막히면, 그 자리에서 다시 듣기',
+  title: 'Paroli',
   description:
-    '영어 영상을 보다가 막힌 문장을 다시 듣고, 뜻을 확인하고, 보던 곳에서 이어 보는 학습 앱.',
+    '영어 영상을 보다가 막힌 문장을 다시 듣는 학습 앱',
   applicationName: 'Paroli',
   manifest: '/manifest.webmanifest',
   icons: {

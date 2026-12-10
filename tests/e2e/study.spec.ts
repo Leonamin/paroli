@@ -811,7 +811,7 @@ test.describe('3단계 학습 루프와 모바일 상호작용', () => {
     await expect(page.getByTestId('practice-complete')).toBeVisible();
     const firstSuggestion = page.getByTestId('practice-save-suggestion').first();
     const savedWordRaw = (await firstSuggestion.textContent()) ?? '';
-    const savedWord = savedWordRaw.replace(/^\+\s*/, '').trim();
+    const savedWord = savedWordRaw.replace(/\s*담기$/, '').trim();
     await firstSuggestion.click();
     await expect(firstSuggestion).toContainText('담김');
 
