@@ -22,6 +22,12 @@ export interface PlayerControlsProps {
   /** 아직 한 번도 재생하지 않았는지. YouTube 첫 재생에서 누르기를 영상에 넘길지 정한다. */
   started: boolean;
   passThroughUntilStarted: boolean;
+  /**
+   * YouTube 재생기가 띄우는 제목·로고·다른 동영상 줄을 가린다.
+   * 재생 전에는 poster 로 덮고, 일시정지 중에는 위아래 띠로 덮는다. 둘 다 누르기를 막지 않는다.
+   */
+  coverYouTubeChrome?: boolean;
+  poster?: string | null;
   segments: readonly Segment[];
   offsetMs: number;
   activeSegmentId: string | null;
@@ -49,6 +55,8 @@ export function PlayerControls({
   playing,
   started,
   passThroughUntilStarted,
+  coverYouTubeChrome = false,
+  poster = null,
   segments,
   offsetMs,
   activeSegmentId,
@@ -61,6 +69,7 @@ export function PlayerControls({
   const [fullscreen, setFullscreen] = useState(false);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [active, setActive] = useState(true);
+  const [posterFailed, setPosterFailed] = useState(false);
   const hideTimerRef = useRef<number | null>(null);
 
   /* 재생 중에는 잠시 뒤 컨트롤을 숨기고, 화면을 만지면 다시 보여 준다. */
@@ -158,6 +167,23 @@ export function PlayerControls({
       onPointerDown={wake}
       onFocusCapture={wake}
     >
+      {coverYouTubeChrome && !started ? (
+        <div className="player-poster" data-testid="player-poster" aria-hidden="true">
+          {poster && !posterFailed ? (
+            // eslint-disable-next-line @next/next/no-img-element -- 외부 썸네일 한 장, 최적화 대상 아님
+            <img src={poster} alt="" onError={() => setPosterFailed(true)} />
+          ) : null}
+          <span className="player-poster-play">
+            <svg viewBox="0 0 24 24">
+              <path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" />
+            </svg>
+          </span>
+        </div>
+      ) : null}
+      {coverYouTubeChrome && started && !playing ? (
+        <div className="player-chrome-mask" data-testid="player-chrome-mask" aria-hidden="true" />
+      ) : null}
+
       <button
         type="button"
         className="player-tap"

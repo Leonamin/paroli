@@ -309,11 +309,23 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
     if (serverVideo.video?.status === 'ready') setStreamUrl(serverVideoUrl(youtubeId));
   }, [serverVideo.checked, serverVideo.video, youtubeId]);
 
+  /* 받는 중이던 영상이 다 받아지면 한 번 알려 준다. */
+  const lastVideoStatusRef = useRef<string | null>(null);
+  useEffect(() => {
+    const status = serverVideo.video?.status ?? null;
+    const previous = lastVideoStatusRef.current;
+    lastVideoStatusRef.current = status;
+    if (status === 'ready' && (previous === 'downloading' || previous === 'queued') && !streamUrl) {
+      setNotice('서버 저장이 끝났습니다. 설정에서 저장한 영상으로 볼 수 있어요.');
+    }
+  }, [serverVideo.video?.status, streamUrl]);
+
   function switchToServerVideo() {
     if (!youtubeId) return;
     setMediaStartMs(playback?.timeMs ?? item.progressMs);
     setHasStarted(false);
     setStreamUrl(serverVideoUrl(youtubeId));
+    setSettingsOpen(false);
   }
 
   useEffect(() => {
@@ -1264,35 +1276,6 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
           >
             {practicedSet.size}/{item.segments.length}
           </span>
-          <div className="caption-mode-pills" role="group" aria-label="자막 보기 모드">
-            <button
-              type="button"
-              data-testid="caption-mode-view-en"
-              className={`caption-mode-pill${captionMode === 'en' ? ' is-active' : ''}`}
-              aria-pressed={captionMode === 'en'}
-              onClick={() => setCaptionMode('en')}
-            >
-              영어
-            </button>
-            <button
-              type="button"
-              data-testid="caption-mode-view-blind"
-              className={`caption-mode-pill${captionMode === 'blind' ? ' is-active' : ''}`}
-              aria-pressed={captionMode === 'blind'}
-              onClick={() => setCaptionMode('blind')}
-            >
-              블러
-            </button>
-            <button
-              type="button"
-              data-testid="caption-mode-view-bilingual"
-              className={`caption-mode-pill${captionMode === 'bilingual' ? ' is-active' : ''}`}
-              aria-pressed={captionMode === 'bilingual'}
-              onClick={() => setCaptionMode('bilingual')}
-            >
-              한영
-            </button>
-          </div>
         </div>
       </header>
 
@@ -1335,6 +1318,8 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
                   playing={isPlaying}
                   started={hasStarted}
                   passThroughUntilStarted={item.media.kind === 'youtube' && !streamUrl}
+                  coverYouTubeChrome={item.media.kind === 'youtube' && !streamUrl}
+                  poster={youtubeId ? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg` : null}
                   segments={item.segments}
                   offsetMs={offsetMs}
                   activeSegmentId={active?.id ?? null}
@@ -1346,36 +1331,6 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
               ) : null
             }
           />
-
-          {youtubeId && signedIn ? (
-            <div className="media-source-row" data-testid="server-video">
-              {streamUrl ? (
-                <span>서버에 저장한 영상으로 재생 중</span>
-              ) : serverVideo.video?.status === 'ready' ? (
-                <Button data-testid="server-video-play" onClick={switchToServerVideo}>
-                  저장한 영상으로 보기
-                </Button>
-              ) : serverVideo.video?.status === 'queued' ? (
-                <span>저장 대기 중</span>
-              ) : serverVideo.video?.status === 'downloading' ? (
-                <span data-testid="server-video-progress">서버에 저장 중 {serverVideo.video.progress}%</span>
-              ) : (
-                <>
-                  <Button
-                    data-testid="server-video-request"
-                    onClick={() => void serverVideo.request()}
-                    disabled={!serverVideo.checked}
-                  >
-                    {serverVideo.video?.status === 'failed' ? '다시 저장' : '서버에 저장'}
-                  </Button>
-                  {serverVideo.video?.status === 'failed' && serverVideo.video.error ? (
-                    <span>{serverVideo.video.error}</span>
-                  ) : null}
-                </>
-              )}
-              {serverVideo.error ? <span>{serverVideo.error}</span> : null}
-            </div>
-          ) : null}
         </div>
 
         {item.segments.length > 0 ? (
@@ -1568,6 +1523,37 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
             </div>
           ) : (
             <>
+              <div className="control-row mode-row">
+                <div className="caption-mode-pills" role="group" aria-label="자막 보기 모드">
+                  <button
+                    type="button"
+                    data-testid="caption-mode-view-en"
+                    className={`caption-mode-pill${captionMode === 'en' ? ' is-active' : ''}`}
+                    aria-pressed={captionMode === 'en'}
+                    onClick={() => setCaptionMode('en')}
+                  >
+                    영어
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="caption-mode-view-blind"
+                    className={`caption-mode-pill${captionMode === 'blind' ? ' is-active' : ''}`}
+                    aria-pressed={captionMode === 'blind'}
+                    onClick={() => setCaptionMode('blind')}
+                  >
+                    블러
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="caption-mode-view-bilingual"
+                    className={`caption-mode-pill${captionMode === 'bilingual' ? ' is-active' : ''}`}
+                    aria-pressed={captionMode === 'bilingual'}
+                    onClick={() => setCaptionMode('bilingual')}
+                  >
+                    한영
+                  </button>
+                </div>
+              </div>
               <div className="control-row transport-row">
                 <div className="transport-side transport-side-start">
                   <Button
@@ -1659,6 +1645,46 @@ export function StudyPlayer({ item, initialSegmentId = null }: StudyPlayerProps)
         motionId="settings-sheet"
       >
         <div className="settings-sheet-grid">
+          {youtubeId && signedIn ? (
+            <section className="settings-card" aria-label="서버 저장">
+              <div className="settings-card-head">
+                <span className="settings-card-title">서버 저장</span>
+              </div>
+              <div className="media-source-row" data-testid="server-video">
+                {streamUrl ? (
+                  <span>서버에 저장한 영상으로 재생 중</span>
+                ) : serverVideo.video?.status === 'ready' ? (
+                  <Button data-testid="server-video-play" onClick={switchToServerVideo}>
+                    저장한 영상으로 보기
+                  </Button>
+                ) : serverVideo.video?.status === 'queued' ? (
+                  <span>저장 대기 중</span>
+                ) : serverVideo.video?.status === 'downloading' ? (
+                  <span data-testid="server-video-progress">
+                    서버에 저장 중 {serverVideo.video.progress}%
+                  </span>
+                ) : (
+                  <>
+                    <Button
+                      data-testid="server-video-request"
+                      onClick={() => void serverVideo.request()}
+                      disabled={!serverVideo.checked}
+                    >
+                      {serverVideo.video?.status === 'failed' ? '다시 저장' : '서버에 저장'}
+                    </Button>
+                    {serverVideo.video?.status === 'failed' && serverVideo.video.error ? (
+                      <span>{serverVideo.video.error}</span>
+                    ) : null}
+                  </>
+                )}
+                {serverVideo.error ? <span>{serverVideo.error}</span> : null}
+              </div>
+              {!streamUrl ? (
+                <p className="field-hint">저장한 영상은 YouTube 화면 요소 없이 재생됩니다.</p>
+              ) : null}
+            </section>
+          ) : null}
+
           <section className="settings-card" aria-label="재생 속도">
             <div className="settings-card-head">
               <span className="settings-card-title">재생 속도</span>

@@ -165,9 +165,11 @@ test.describe('서버 영상 다운로드', () => {
     await page.getByTestId('submit-add').click();
     await expect(page).toHaveURL(/\/watch\//);
 
+    // 서버 저장은 재생 설정 시트 안에 있다.
+    await page.getByTestId('open-settings').click();
     await page.getByTestId('server-video-request').click();
     await page.getByTestId('server-video-play').click({ timeout: 30_000 });
-    await expect(page.getByTestId('server-video')).toContainText('서버에 저장한 영상');
+    await expect(page.getByTestId('settings-sheet')).toHaveCount(0);
 
     const video = page.locator('video');
     await expect(video).toHaveAttribute('src', `/api/videos/${YOUTUBE_ID}/file`);
@@ -204,6 +206,94 @@ test.describe('서버 영상 다운로드', () => {
     await page.getByTestId('submit-add').click();
     await expect(page).toHaveURL(/\/watch\//);
     await expect(page.getByTestId('current-sentence')).toContainText('Hello there');
+    await page.getByTestId('open-settings').click();
+    await expect(page.getByTestId('settings-sheet')).toBeVisible();
     await expect(page.getByTestId('server-video')).toHaveCount(0);
+  });
+});
+
+test.describe('학습 화면 배치', () => {
+  test('모바일: 보기 모드는 하단 조작부에 있고 현재 문장으로 버튼은 재생 버튼 위에 뜬다', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await page.getByTestId('start-sample').click();
+    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_FIRST);
+
+    const controls = page.getByTestId('controls');
+    await expect(controls.getByTestId('caption-mode-view-blind')).toBeVisible();
+    await expect(page.locator('.watch-topbar').getByTestId('caption-mode-view-blind')).toHaveCount(0);
+
+    await page.waitForTimeout(1500);
+    await page.locator('.reader-scroll').evaluate((element) => {
+      element.scrollTop += 200;
+      element.dispatchEvent(new Event('scroll'));
+    });
+    const jump = page.getByTestId('current-sentence-jump');
+    await expect(jump).toBeVisible();
+
+    const jumpBox = await jump.boundingBox();
+    const playBox = await page.getByTestId('play-toggle').boundingBox();
+    expect(jumpBox && playBox).toBeTruthy();
+    // 재생 버튼과 가로 가운데가 맞고, 그 바로 위에 있다.
+    expect(Math.abs(jumpBox!.x + jumpBox!.width / 2 - (playBox!.x + playBox!.width / 2))).toBeLessThan(24);
+    expect(jumpBox!.y + jumpBox!.height).toBeLessThanOrEqual(playBox!.y);
+  });
+
+  test('PC: 조작부가 영상 바로 아래에 붙고 자막은 오른쪽을 채운다', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/');
+    await page.getByTestId('start-sample').click();
+    await expect(page.getByTestId('current-sentence')).toContainText(SAMPLE_FIRST);
+
+    const media = await page.locator('.paroli-media').boundingBox();
+    const controls = await page.getByTestId('controls').boundingBox();
+    const reader = await page.locator('.study-reader').boundingBox();
+    expect(media && controls && reader).toBeTruthy();
+    expect(controls!.y - (media!.y + media!.height)).toBeLessThan(80);
+    expect(controls!.x + controls!.width).toBeLessThanOrEqual(reader!.x);
+    expect(reader!.height).toBeGreaterThan(500);
+  });
+
+  test('YouTube 는 첫 재생 전에 포스터로 재생기 화면 요소를 덮는다', async ({ page }) => {
+    await page.route('**/api/youtube/captions', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          title: 'Poster Lesson',
+          cues: [{ id: 'p-1', startMs: 0, endMs: 4000, text: 'Hello poster' }],
+          provenance: { kind: 'youtube-auto', label: 'YouTube 영어 자막' },
+        }),
+      }),
+    );
+    // 재생기 API 를 가짜로 바꿔 어댑터가 준비되게 한다(실제 YouTube 에 접속하지 않는다).
+    await page.route('https://www.youtube.com/iframe_api', (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: `window.YT = { Player: function (el, opts) {
+          var state = -1;
+          this.playVideo = function () { state = 1; opts.events.onStateChange && opts.events.onStateChange({ data: 1 }); };
+          this.pauseVideo = function () { state = 2; opts.events.onStateChange && opts.events.onStateChange({ data: 2 }); };
+          this.seekTo = function () {}; this.cueVideoById = function () {};
+          this.getCurrentTime = function () { return 0; }; this.getDuration = function () { return 60; };
+          this.getPlayerState = function () { return state; }; this.getPlaybackRate = function () { return 1; };
+          this.setPlaybackRate = function () {}; this.destroy = function () {};
+          setTimeout(function () { opts.events.onReady && opts.events.onReady(); }, 0);
+        } }; window.onYouTubeIframeAPIReady && window.onYouTubeIframeAPIReady();`,
+      }),
+    );
+    await page.route(/i\.ytimg\.com/, (route) => route.abort());
+
+    await page.goto('/add');
+    await page.getByTestId('mode-youtube').check();
+    await page.getByTestId('youtube-url').fill(`https://www.youtube.com/watch?v=${YOUTUBE_ID}`);
+    await page.getByTestId('submit-add').click();
+    await expect(page).toHaveURL(/\/watch\//);
+
+    await expect(page.getByTestId('player-poster')).toBeVisible();
+    await page.getByTestId('play-toggle').click();
+    await expect(page.getByTestId('player-poster')).toHaveCount(0);
+    await page.getByTestId('play-toggle').click();
+    await expect(page.getByTestId('player-chrome-mask')).toBeVisible();
   });
 });
