@@ -50,6 +50,8 @@ export default defineConfig({
       OPENAI_API_KEY: '',
       ANTHROPIC_API_KEY: '',
       GOOGLE_GENERATIVE_AI_API_KEY: '',
+      // 로컬 .env 에 키가 있어도 E2E 는 실제 TranscriptAPI 를 부르지 않는다.
+      TRANSCRIPTAPI_API_KEY: '',
     },
   },
 });
