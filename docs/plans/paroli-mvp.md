@@ -68,9 +68,21 @@ P0는 첫 출시, P1은 첫 출시 직후의 훈련 확장, P2는 검증 후 확
 
 **의존 순서:** T0 → T1 → T2/T3 → T4 → T5 → T6 검증. T6의 해당 RED 테스트는 각 태스크 구현 전에 실행한다. T7은 P0와 별개의 승인 사항이다. 아래 파일은 신규 생성 예정이며, 스택은 **Next.js + TypeScript, pnpm, IndexedDB, 필요 시 Next.js 서버 라우트의 AI 호출**을 제안한다. P0에는 서버 DB나 FastAPI가 할 일을 따로 두지 않는다. 각 작업은 명시된 파일만 수정한다.
 
+**이번 작업의 담당:** `bulk`는 T0와 T6의 초기 테스트·샘플을 먼저 준비한다. PWA 테스트는 빌드 성공 이후의 필요한 확인으로 남긴다. `implementer`는 그 기반에서 T1~T5를 구현하고, 테스트가 동작 단언에서 실패하는 상태를 확인한 뒤 통과시킨다. 테스트의 기대를 완화해야 통과하는 경우에는 수정하지 말고 설계 검토로 돌려보낸다. 양쪽 모두 작업 브랜치의 파일만 변경하고 커밋·푸시·배포·T7 착수는 하지 않는다. 초기 P0는 스토리북 대신 실제 화면 E2E로 핵심 상태를 재현한다.
+
+**구현 착수 신호:** `implementer`에게 첫 호출이 왔을 때 현재 브랜치에 `test: Paroli 개발 기반과 초기 검증 추가` 커밋이 아직 없다면 작업 트리를 변경하지 않는다. 이때는 T1~T5의 계약 모순이나 착수 장애만 계획 문서에서 검토하고 응답을 종료한다. 설계자가 T0·T6을 확인해 해당 커밋을 만든 후 같은 계획으로 다시 호출하면 구현을 시작한다.
+
+### 착수 검토에서 고정한 계약
+
+- 자막 파서는 `{cues, warnings}`를 반환하고, 형식 불일치·유효 큐 없음·입력 제한 초과는 오류를 던진다. VTT는 `WEBVTT` 헤더를 요구하고 SRT는 그 헤더를 거부한다. 2 MiB 제한은 입력의 UTF-8 바이트 기준이며 파일 입력에서도 `File.size`로 미리 확인한다. 큐/구간 ID는 파일 내 입력 순번·구간의 첫 큐 ID로 결정하고 정렬이나 재파싱 시 새로 생성하지 않는다. 단일 큐가 12초를 넘는 경우는 쪼개지 않는다. 자막 출처는 `{kind: 'sample' | 'user-file', label: string}`으로 구별한다.
+- IndexedDB의 앱 데이터는 `items` 저장소(키 `id`)의 항목에 진행, 보정, 저장한 표현, 선택적 설명을 함께 둔다. 항목 삭제로 관련 데이터가 같이 삭제된다. `toggleSaved`는 앞뒤·연속 공백과 대소문자를 정규화해 항목 내 구간별 중복을 확인하고 `{saved: boolean}`을 반환하되, 표시에는 최초 원문을 사용한다. 테스트는 공개 저장 인터페이스를 사용하고 `fake-indexeddb/auto`를 `tests/library.test.ts`에서 직접 불러온다. 공용 mock 파일 없이 필요한 테스트 범위에만 fixture를 둔다.
+- `PlayerAdapter.seek(ms)`는 `Promise<void>`이다. HTML은 실제 시간 반영/`seeked` 후 완료, IFrame은 실제 시계가 목표 부근에 도달하거나 제한시간(최대 2초)을 넘으면 해제한다. 지원 목록에 없는 배속은 변경하지 않는다. 저장 목록의 구간 링크는 `/watch/<id>?segment=<segment-id>`이며 숫자 시각을 URL에 중복 저장하지 않는다. 해당 구간을 찾지 못하면 일반 이어보기로 복구한다. 번역·보정 도구는 인라인 확장, 표현 설명은 별도 시트/패널이다.
+- AI 경로는 `PAROLI_AI_URL`(서버에 설정한 HTTPS Chat Completions 호환 엔드포인트 전체 URL), `PAROLI_AI_API_KEY`, `PAROLI_AI_MODEL` 중 하나라도 없으면 `503`이다. 활성 호출이 있을 때 새 호출은 대기시키지 않고 `429`, 8초 시간 초과는 다른 외부 호출 실패와 같이 `502`를 반환한다. 샘플의 수동 번역과 설명은 T4의 `src/lib/sample.ts`에서 클라이언트가 읽으며 T3 API는 샘플을 처리하지 않는다. 기본 테스트 실행은 실제 키 없이 수행한다.
+- 오프라인 내비게이션의 복구 목적지인 `/saved`와 `/`는 처음 서비스 워커를 설치할 때 미리 캐시한다. Next.js의 미방문 주소나 오프라인 클라이언트 이동으로 서버 요청이 필요할 때, 캐시된 문서에 일반 페이지 이동으로 돌아가는 대안을 제공한다. `/saved`의 데이터는 캐시 HTML이 아니라 IndexedDB에서 읽는다.
+
 ### T0 [bulk] — 프로젝트 기반
 
-- 파일: `package.json`, `pnpm-lock.yaml`, `.gitignore`, `.node-version`, `tsconfig.json`, `next.config.ts`, `next-env.d.ts`, `vitest.config.ts`, `playwright.config.ts`, `src/app/layout.tsx`, `README.md`.
+- 파일: `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.gitignore`, `.node-version`, `AGENTS.md`(Next 자동 생성), `tsconfig.json`, `next.config.ts`, `next-env.d.ts`, `vitest.config.ts`, `playwright.config.ts`, `src/app/layout.tsx`, `README.md`.
 - Node 24 LTS, Next.js 16 계열, React, Vitest, Playwright를 호환 버전으로 고정한다. `dev`는 `next dev -H 0.0.0.0`, `test`는 `vitest run`, `typecheck`는 `tsc --noEmit`. Playwright는 기본적으로 학습 테스트만 개발 서버에서 실행하고, `PAROLI_E2E_PROD=1`일 때는 두 테스트를 모두 3100번 포트의 프로덕션 서버에서 실행한다. 테스트 환경에서 외부 AI 키를 비활성화한다. 생성 파일이 추가로 필요하면 계획을 수정하고 나서 진행한다.
 
 ### T1 [impl] — 가져오기, 자막 정규화, 저장
@@ -84,7 +96,7 @@ P0는 첫 출시, P1은 첫 출시 직후의 훈련 확장, P2는 검증 후 확
 
 - 파일: `src/lib/playback.ts`, `src/components/media-player.tsx`.
 - `PlayerAdapter`는 `play`, `pause`, `seek(ms)`, `currentTimeMs`, `durationMs`, `availableRates`, `setRate`, 상태 구독, `dispose`를 제공한다. IFrame과 `<video>`의 시계를 단일 밀리초 계약으로 변환. HTML 영상은 브라우저가 재생할 수 있는 MP4/WebM만 지원하며 실패 시 다른 파일을 선택하게 한다. 객체 URL과 이벤트 리스너는 정리한다.
-- `activeSegment(segments,timeMs,offsetMs)`는 `[start+offset,end+offset)` 기준으로, 겹치면 시작이 가장 늦은 구간을 선택한다(동률은 파일 순). 공백에서는 현재 활성 자막 없음. 학습 선택은 별개로 유지. 보정은 `±10초`를 100ms 단위로, 이동 위치는 영상 유효 범위로 제한한다.
+- `activeSegment(segments,timeMs,offsetMs)`는 `timeMs+offsetMs`가 `[start,end)`에 드는 구간으로 판정하고, 겹치면 시작이 가장 늦은 구간을 선택한다(동률은 파일 순). 즉 양수는 자막을 앞당긴다. 공백에서는 현재 활성 자막 없음. 학습 선택은 별개로 유지. 보정은 `±10초`를 100ms 단위로, 이동 위치는 영상 유효 범위로 제한한다.
 - 반복은 선택 구간을 잠그고 종료 지점에 도달할 때 시작으로 이동한다. 반복 켜기는 사용자 동작으로 다음 재생을 요청하며, 자동 재생 제한 시 재생 버튼을 안내한다. 앱에서 구간을 바꾸거나, 사용자가 영상 탐색으로 반복 범위를 벗어나거나, 영상을 닫으면 반복을 해제한다. 진행 중에는 플레이어의 실제 시계를 최대 100ms 간격으로 읽고 버퍼링·탐색 완료 전 중복 탐색을 막는다. YouTube 기본 UI·광고·브랜딩을 가리거나 제어하지 않는다. 네트워크·권한·재생 오류 상태를 학습 UI에 전달한다.
 
 ### T3 [impl] — 번역과 표현 설명
@@ -95,7 +107,7 @@ P0는 첫 출시, P1은 첫 출시 직후의 훈련 확장, P2는 검증 후 확
 
 ### T4 [impl] — 모바일 학습 흐름 및 디자인
 
-- 파일: `src/app/page.tsx`, `src/app/add/page.tsx`, `src/app/watch/[id]/page.tsx`, `src/app/saved/page.tsx`, `src/app/globals.css`, `src/components/ui.tsx`, `src/components/study-player.tsx`, `src/lib/sample.ts`.
+- 파일: `src/app/page.tsx`, `src/app/add/page.tsx`, `src/app/watch/[id]/page.tsx`, `src/app/saved/page.tsx`, `src/app/globals.css`, `src/app/layout.tsx`(공통 CSS import), `src/components/ui.tsx`, `src/components/study-player.tsx`, `src/lib/sample.ts`.
 - 위 화면·디자인 계약의 구현. `StudyPlayer`는 자막 행을 선택한 경우 시간을 이동(기존 재생/정지 상태 유지), 현재 문장의 텍스트에서 단어를 누르거나 원문의 짧은 범위를 직접 선택해 설명과 저장을 제공한다. 설명을 열면 현재 영상은 일시정지하며 닫아도 자동 재생하지 않는다. 번역 표시 토글 경로와 자막 보정은 반복 제어 옆의 인접 메뉴에 둔다. 저장 목록에서 원본 영상·구간 링크로 이동. `useProgress`는 재생 중 2초 간격 및 명시적 일시정지 시 위치를 저장하고, 복원 시 마지막 위치에서 정지 상태로 표시한다. 입력 오류·지원하지 않는 형식·오프라인·영상 재선택·설명 실패의 복구 경로를 제공한다.
 
 ### T5 [impl] — PWA 설치와 제한된 오프라인
@@ -107,6 +119,7 @@ P0는 첫 출시, P1은 첫 출시 직후의 훈련 확장, P2는 검증 후 확
 
 - 파일: `public/sample/intro.mp4`, `public/sample/intro.vtt`, `tests/fixtures/sample.srt`, `tests/fixtures/malformed.vtt`, `tests/captions.test.ts`, `tests/sources.test.ts`, `tests/library.test.ts`, `tests/playback.test.ts`, `tests/explain.test.ts`, `tests/e2e/study.spec.ts`, `tests/e2e/pwa.spec.ts`, `tests/manual/mobile.md`, `package.json`, `pnpm-lock.yaml`.
 - 자체 제작 음성·영상과 직접 작성한 번역 예문을 사용한다. 자동 테스트는 가짜 YouTube 어댑터/플레이어 시계와 AI 응답을 사용하며 외부 서비스를 호출하지 않는다. 수동 테스트는 실제 YouTube와 iOS/Android 설치를 확인하고 기기·브라우저·재현 결과를 남긴다.
+- **기반 커밋 이후 `bulk` 보완 범위:** `tests/library.test.ts`의 `captionSource` fixture와 `toggleSaved` 결과를 위의 확정 계약과 맞추고 공백·대소문자 중복 사례를 추가한다. `tests/explain.test.ts`에서는 미설정·검증 테스트와 별개로 서버 설정과 `fetch`를 가짜로 주입해 요청 최소화 및 동시 호출 429, 제공자 오류 502를 검증한다. 유효성 검사 → 미설정 검사 → 제한 검사 순서다. 가짜 호출은 실제 성공·오류 테스트에서만 활성화한다. `vitest.config.ts`, `playwright.config.ts`는 `PAROLI_AI_URL`도 비운다. 실행 불가를 넘어 다음 단계에서 각 동작 단언 실패·성공을 확인한다. 이 보완에 지정된 테스트/설정 외 파일은 수정하지 않는다.
 
 ### T7 [escalate] — 취득 기능 활성화와 공개 운영
 
@@ -129,3 +142,15 @@ P0는 첫 출시, P1은 첫 출시 직후의 훈련 확장, P2는 검증 후 확
 - P0에서 영상 다운로드/재호스팅, 사용자 음성 녹음·저장, 계정, 외부 검색, 서버 DB, CEFR 난이도 추정, 추천, 제휴 카탈로그를 구현하지 않는다. 자막이 없다고 UI에 가상의 번역이나 정확도를 꾸며 넣지 않는다.
 - 영상 자체에 UI를 겹쳐 YouTube 조작을 막지 않는다. 미디어 재생 로직과 취득 로직을 한 모듈에 합치거나, 제공자 또는 LLM이 시간값을 새로 만들어 원본을 덮어쓰게 하지 않는다.
 - Saylo의 로고·이미지·문구를 복제하지 않고, Acid Lime 레퍼런스는 색과 정보 질서에만 참고한다. 중첩 카드, 한쪽만 굵은 장식 테두리, 모든 단어를 색칠하는 자막을 도입하지 않는다.
+
+## 1차 구현 검수 후 보완
+
+1차 타입 검사·빌드, 단위 58개와 프로덕션 브라우저 테스트 15개는 설계자가 재실행해 통과를 확인했다. 아래 보완은 통과한 테스트로는 보이지 않았던 품질 문제를 대상으로 한다. 처음에는 R1~R4를 진행하며, 완료 후 재호출 시 아직 미처리인 지정 검수 보완만 수행한다. 양쪽 담당 파일은 나뉘며 커밋·푸시는 설계자가 한다.
+
+- **R1 [impl] 쓰기와 AI 데이터 — `src/lib/library.ts`, `src/components/study-player.tsx`, `src/app/saved/page.tsx`.** `updateItem`은 현재 IndexedDB 레코드를 동일한 readwrite 트랜잭션에서 읽고 수정해서 진행 저장과 표현 저장이 서로의 값을 덮지 않게 한다. 항목 단위 캐시 기반 쓰기와 전체 자막을 담은 localStorage 일지를 제거한다. 저장·해제는 트랜잭션 완료 후 성공 상태를 표기하고 같은 버튼을 처리 중 비활성화한다. 화면을 바꾸는 테스트는 성공 상태가 나타난 직후 이동한다. `setTranslation`/`setMeaning`으로 구간별 결과를 같은 항목에 보관하고, 저장 결과가 있으면 네트워크 호출 없이 보여 준다. 과거 항목에 필드가 없으면 빈 상태. 전송은 명시적 확인 단계(예: ‘현재 문장과 선택 표현을 AI로 보내기’ 확인 버튼) 전에 수행하지 않는다. 취소 후에는 0회 호출. 응답은 요청했던 구간/표현으로 귀속하고, 중간에 문장/설명이 바뀌면 나중 응답이 새 화면에 나타나지 않게 한다.
+- **R2 [impl] 플레이어·개발 확인 — `src/components/media-player.tsx`, `src/lib/playback.ts`, `next.config.ts`.** 로컬 `<video>`에 네이티브 컨트롤을 노출해 타임라인을 탐색할 수 있게 한다. YouTube 이어보기/정지 상태 이동은 `cueVideoById({videoId,startSeconds})` 등 재생을 시작하지 않는 경로를 사용한다(사용자가 재생할 때만 시작); 기존 반복·재생 중 탐색은 실제 재생 유지. 새 부호 계약을 주석에도 맞춘다. `allowedDevOrigins`는 개발 테스트의 `127.0.0.1`만 추가하고 프로덕션 검사는 그대로 둔다.
+- **R3 [impl] 오프라인 동선 — `public/sw.js`, `src/app/page.tsx`, `src/app/saved/page.tsx`, `src/app/watch/[id]/page.tsx`, `src/components/ui.tsx`.** 핵심 화면 간 이동은 오프라인에서도 서비스 워커가 document 내비게이션으로 처리할 수 있어야 한다. `/saved`는 최초 설치 직후 미방문 상태에서도 화면이 실제로 초기화되어 저장 데이터를 읽어야 한다. 동일 출처의 앱 문서·정적 스크립트/스타일·프리캐시 샘플만 캐시한다. 캐시 쓰기 실패 시에도 받은 네트워크 응답을 사용한다. 방문했던 로컬 학습 주소에서는 오프라인으로 영상 파일을 다시 고르고 재생할 수 있어야 한다. 미방문 학습 주소는 `/saved`로 돌아간다.
+- **R4 [bulk] 샘플과 회귀 — `public/sample/intro.mp4`, `tests/library.test.ts`, `tests/e2e/study.spec.ts`, `tests/e2e/pwa.spec.ts`, `README.md`.** 샘플 오디오가 현재 완전 무음(`ffmpeg` `astats` RMS `-inf`)이다. ffmpeg `flite`로 직접 작성한 세 문장을 각 VTT 구간에 맞춰 합성하고 기존 영상에 교체한다. 가청 음성·길이·출처를 확인하고 README에 합성 음성임을 명시한다. 두 쓰기의 동시 호출 후 진행 위치와 표현이 모두 보존되는지 테스트한다. E2E에서 저장 성공을 기다리고, AI 확인 전/취소 후 전송 없음 → 허용 후 요청과 실패 복구를 확인한다. 정상 AI 응답을 가로채 번역 저장 후 다시 열었을 때 새 요청 없이 보이는지 확인한다. ‘반복’ 테스트는 최소 한 번 끝에 도달해 실제 시각이 시작으로 돌아오는 것까지 확인한다. PWA 테스트는 방문하지 않은 `/saved`에 실제로 이동해 저장한 표현이 보이는 것, 방문했던 로컬 항목을 오프라인에서 재선택해 다시 재생하는 것을 확인한다. 기존 테스트 약화 금지, 의도한 안내/동의 및 오프라인 복구 주소의 변경만 기대값에 반영한다.
+- **R4 검수 보완 [bulk] — `tests/e2e/pwa.spec.ts`, `playwright.config.ts`.** 미방문 학습 주소 복구 테스트는 `/saved` URL과 저장 화면 제목을 모두 단언한다(`/` 허용 금지). 미방문 저장 화면 테스트는 오프라인 상태에서 라이브러리의 ‘저장한 표현’ 링크를 눌러 이동하고 실제 저장 항목을 확인한다. Playwright 웹서버 프로세스 직접 실행과 HTTP 준비 확인 변경은 승인한다. R4를 마친 뒤 재호출 시 이 두 파일로만 한정한다.
+- **R5 [impl] 최종 검수 보완 — `public/sw.js`, `src/components/study-player.tsx`.** R1~R3 완료 이후의 재호출에서는 이 항목만 진행한다. 서비스 워커가 현재 모든 동일 출처 GET을 캐시하므로 실제 허용 목록을 적용한다. 문서는 `/`, `/saved`, `/add`, `/watch/<id>`만, 비문서는 `/_next/static/`의 정적 자산과 `PRECACHE_ASSETS`에 선언한 파일만 캐시하며, 프리캐시 시 문서에서 수집한 URL에도 동일 출처·정적 자산 검사를 적용한다. `/api/`, 임의 GET, RSC 요청을 저장하지 않는다. 문자열 ‘constructor’나 ‘__proto__’ 같은 표현은 문맥 설명을 저장한 적이 없다면 일반 미저장 표현으로 동작하도록 표현 사전 조회에서 `Object.hasOwn`과 결과의 문자열 여부를 확인한다. `pnpm typecheck && pnpm test && pnpm build && PAROLI_E2E_PROD=1 pnpm exec playwright test`로 재검증한다.
+  - **추가 파일 `src/app/add/page.tsx`:** 설계자가 개발 테스트에서 재현한 입력 제어 경고를 바로잡는다. URL 입력과 영상 파일 입력은 서로 다른 React `key`로 같은 DOM 입력을 재사용하지 않는다. 클라이언트가 이벤트를 처리할 준비가 되기 전에는 폼을 비활성화해 사용자의 입력 파일이 기본 폼 제출로 사라지지 않게 한다. `pnpm e2e`에서도 경고가 사라졌는지 확인한다.
