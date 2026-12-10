@@ -87,3 +87,12 @@ export function parseRange(header: string | null, size: number): { start: number
   if (start > end || start >= size) return 'invalid';
   return { start, end };
 }
+
+/**
+ * 돈이 드는 외부 API(TranscriptAPI, AI 번역·설명)를 이 요청에 써도 되는지.
+ * 인터넷에 공개한 서버는 PAROLI_PAID_APIS_REQUIRE_LOGIN=1 로 로그인한 사람에게만 허용한다.
+ */
+export function paidApisAllowed(request: Request): boolean {
+  if (process.env.PAROLI_PAID_APIS_REQUIRE_LOGIN !== '1') return true;
+  return requestUser(request) !== null;
+}

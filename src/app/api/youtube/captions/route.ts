@@ -18,6 +18,7 @@ import {
   YouTubeCaptionFailure,
   youtubeCaptionGate,
 } from '@/lib/youtube-captions';
+import { paidApisAllowed } from '@/server/http';
 
 export const dynamic = 'force-dynamic';
 
@@ -73,7 +74,8 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json(result, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof YouTubeCaptionFailure) {
-      const apiKey = isFallbackStatus(error.status) ? readTranscriptApiKey() : null;
+      const apiKey =
+        isFallbackStatus(error.status) && paidApisAllowed(request) ? readTranscriptApiKey() : null;
       if (apiKey) {
         try {
           const fallback = await loadTranscriptApiCaptions(videoId, apiKey);

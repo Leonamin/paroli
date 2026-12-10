@@ -210,3 +210,19 @@ describe('parseRange', () => {
     expect(parseRange('bytes=200-300', 100)).toBe('invalid');
   });
 });
+
+describe('유료 외부 API 로그인 제한', () => {
+  it('PAROLI_PAID_APIS_REQUIRE_LOGIN=1 이면 로그인한 요청만 허용한다', async () => {
+    const { paidApisAllowed } = await import('@/server/http');
+    const previous = process.env.PAROLI_PAID_APIS_REQUIRE_LOGIN;
+    try {
+      delete process.env.PAROLI_PAID_APIS_REQUIRE_LOGIN;
+      expect(paidApisAllowed(new Request('http://x/api/explain'))).toBe(true);
+      process.env.PAROLI_PAID_APIS_REQUIRE_LOGIN = '1';
+      expect(paidApisAllowed(new Request('http://x/api/explain'))).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.PAROLI_PAID_APIS_REQUIRE_LOGIN;
+      else process.env.PAROLI_PAID_APIS_REQUIRE_LOGIN = previous;
+    }
+  });
+});

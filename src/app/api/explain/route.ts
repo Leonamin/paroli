@@ -12,6 +12,7 @@ import {
   readAiConfig,
   requestExplanation,
 } from '@/lib/explanations';
+import { paidApisAllowed } from '@/server/http';
 
 function errorResponse(status: number, message: string): Response {
   return Response.json({ error: message }, { status });
@@ -33,6 +34,10 @@ export async function POST(request: Request): Promise<Response> {
   const config = readAiConfig();
   if (!config) {
     return errorResponse(503, '번역·설명 기능이 아직 설정되지 않았습니다.');
+  }
+
+  if (!paidApisAllowed(request)) {
+    return errorResponse(401, '번역·설명은 로그인하면 쓸 수 있습니다.');
   }
 
   if (!explainRequestGate.tryAcquire()) {

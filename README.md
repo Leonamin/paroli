@@ -81,7 +81,7 @@ pnpm start        # next start -H 0.0.0.0
 - 가입: `PAROLI_INVITE_CODE`를 정하면 그 코드를 아는 사람만 가입합니다. 비워 두면 첫 계정 하나만 만들 수 있습니다.
 - 같은 계정으로 로그인한 기기끼리 보관함, 진행 위치, 저장 표현, 복습 일정, 번역 메모를 주고받습니다.
   두 기기에서 동시에 고친 값은 필드별로 합칩니다. 로그아웃하면 남은 변경을 보낸 뒤 그 기기의 보관함을 비웁니다.
-- YouTube 항목은 학습 화면의 `서버에 저장`으로 서버에 내려받고, 다 받으면 그 파일로 재생합니다.
+- YouTube 항목은 학습 화면 재생 설정 시트(왼쪽 아래 `1×`)의 `서버에 저장`으로 서버에 내려받고, 다 받으면 그 파일로 재생합니다.
   같은 영상은 한 번만 받아 모든 계정이 같이 씁니다. 서버에 `yt-dlp`(`uv tool install "yt-dlp[default]"`)와 `ffmpeg`이 있어야 합니다.
 - 서버 데이터는 `PAROLI_DATA_DIR`(기본 `./.data`)의 `paroli.db`와 `videos/`에 있습니다. 백업할 때 이 폴더를 통째로 복사합니다.
 - 테스트는 `tests/sync-merge.test.ts`(병합 규칙), `tests/server.test.ts`(계정·동기화·다운로드 API, 가짜 yt-dlp), `tests/e2e/account.spec.ts`(두 기기 동기화, 자체 플레이어, 서버 저장)입니다.
@@ -91,6 +91,24 @@ pnpm start        # next start -H 0.0.0.0
 로컬 파일, 서버에 받은 영상, YouTube 모두 브라우저·YouTube 기본 컨트롤을 끄고 같은 Paroli 컨트롤로 재생합니다.
 화면을 누르면 재생과 일시정지, 재생바에는 자막 구간이 표시되고, 전체 화면에서는 현재 문장을 영상 위에 보여 줍니다.
 YouTube는 브라우저가 첫 재생을 직접 누른 것으로 인정하도록 첫 재생 전까지만 누르기를 영상에 넘깁니다.
+YouTube의 제목, 로고, 추천 영상은 재생 전과 일시정지 중에 썸네일 포스터로 가립니다. 서버에 저장한 영상에는 이런 요소가 없습니다.
+
+- 전체 화면: 영상 상자를 화면 전체로 키우고, 커지고 줄어드는 움직임을 View Transition으로 잇습니다.
+  세로로 든 휴대폰에서는 영상을 90도 돌려 가로로 보여 주고, Android는 브라우저 전체 화면과 가로 고정도 겁니다.
+- 학습 조작(보기 모드, 이전, 재생, 다음, 반복)은 모바일과 PC 모두 화면 맨 아래 고정 바에 있습니다.
+- PC 키보드: Space 재생/일시정지, A 또는 ← 이전 문장, D 또는 → 다음 문장, S 다시 듣기, R 반복.
+
+## 배포
+
+`deploy.conf`대로 hamsbox의 `/opt/paroli/releases`에 standalone 빌드를 올리고 사용자 서비스 `paroli.service`(127.0.0.1:3050)를 재시작합니다.
+
+```bash
+bash ~/.claude/skills/deploy/scripts/release.sh -C . deploy
+```
+
+- 설정은 `/etc/paroli/paroli.env`, 데이터는 `/var/lib/paroli`입니다.
+- 공개 주소는 https://paroli.leonamin.com (cloudflared 터널), 테일넷 주소는 https://hamsbox.badger-viper.ts.net:8901 입니다.
+- 공개 서버는 `PAROLI_PAID_APIS_REQUIRE_LOGIN=1`로 유료 외부 API를 로그인한 사람에게만 엽니다. 가입은 초대 코드가 있어야 합니다.
 
 ## 검사
 
@@ -102,7 +120,7 @@ pnpm build && pnpm e2e:prod   # 3100번 포트 프로덕션 서버에서 학습 
 ```
 
 - 테스트 환경에는 AI 키가 비어 있습니다. `pnpm test`와 Playwright 설정이 `PAROLI_AI_*`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`를 비워 두므로 `/api/explain`은 항상 '미설정(503)' 상태로 검증됩니다.
-- PWA 테스트는 서비스 워커가 필요한 프로덕션 빌드에서만 실행합니다. 배포·터널 개방은 하지 않습니다.
+- PWA 테스트는 서비스 워커가 필요한 프로덕션 빌드에서만 실행합니다. 테스트는 배포하지 않습니다.
 
 ## 디렉터리
 
